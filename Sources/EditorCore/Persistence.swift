@@ -1,0 +1,129 @@
+import Foundation
+
+/// Annulla/ripristina a istantanee. I tipi sono valori copy-on-write: ogni passo condivide
+/// con gli altri tutto ciò che non è cambiato.
+public struct History<State: Equatable & Sendable>: Sendable {
+    public private(set) var present: State
+    private var past: [State] = []
+    private var future: [State] = []
+    private let limit: Int
+
+    public init(_ initial: State, limit: Int = 200) {
+        present = initial
+        self.limit = limit
+    }
+
+    public var canUndo: Bool { !past.isEmpty }
+    public var canRedo: Bool { !future.isEmpty }
+
+    public mutating func commit(_ state: State) {
+        guard state != present else { return }
+        past.append(present)
+        if past.count > limit { past.removeFirst(past.count - limit) }
+        present = state
+        future.removeAll()
+    }
+
+    public mutating func undo() {
+        guard let previous = past.popLast() else { return }
+        future.append(present)
+        present = previous
+    }
+
+    public mutating func redo() {
+        guard let next = future.popLast() else { return }
+        past.append(present)
+        present = next
+    }
+}
+
+public enum StoreError: Error, Equatable, Sendable {
+    /// Progetto creato da una versione più recente: aprirlo e salvarlo perderebbe dati.
+    case newerSchema(Int)
+}
+
+/// Salvataggio su disco. Un progetto è una cartella: `project.json`, `project.backup.json`, `media/`.
+public actor ProjectStore {
+    public nonisolated let root: URL
+    private let delay: Duration
+    private var pending: [Project.ID: Project] = [:]
+    private var timers: [Project.ID: Task<Void, Never>] = [:]
+    /// Ultimo errore del salvataggio automatico, da mostrare all'utente.
+    public private(set) var lastError: (any Error)?
+
+    public init(root: URL, autosaveDelay: Duration = .milliseconds(800)) {
+        self.root = root
+        delay = autosaveDelay
+    }
+
+    public nonisolated func folder(_ id: Project.ID) -> URL {
+        root.appendingPathComponent(id.uuidString, isDirectory: true)
+    }
+    public nonisolated func mediaFolder(_ id: Project.ID) -> URL {
+        folder(id).appendingPathComponent("media", isDirectory: true)
+    }
+
+    /// Da chiamare a ogni modifica: scrive solo dopo una breve pausa.
+    public func scheduleSave(_ project: Project) {
+        pending[project.id] = project
+        timers[project.id]?.cancel()
+        timers[project.id] = Task { [delay] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled else { return }
+            self.flush(project.id)
+        }
+    }
+
+    /// Da chiamare quando l'app va in background: non aspetta il ritardo.
+    public func flushAll() {
+        for id in Array(pending.keys) { flush(id) }
+    }
+
+    private func flush(_ id: Project.ID) {
+        guard let project = pending[id] else { return }
+        do {
+            try save(project)
+            pending[id] = nil
+            lastError = nil
+        } catch {
+            lastError = error      // resta in `pending`: si riprova alla prossima modifica
+        }
+    }
+
+    public func save(_ project: Project) throws {
+        let fm = FileManager.default
+        let dir = folder(project.id)
+        try fm.createDirectory(at: mediaFolder(project.id), withIntermediateDirectories: true)
+        let main = dir.appendingPathComponent("project.json")
+        let backup = dir.appendingPathComponent("project.backup.json")
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let data = try encoder.encode(project)
+        // Il backup nasce solo da un file che si riapre correttamente.
+        if let old = try? Data(contentsOf: main), (try? Self.decode(old)) != nil {
+            try old.write(to: backup, options: .atomic)
+        }
+        try data.write(to: main, options: .atomic)
+    }
+
+    public func load(_ id: Project.ID) throws -> Project {
+        let dir = folder(id)
+        do {
+            return try Self.decode(Data(contentsOf: dir.appendingPathComponent("project.json")))
+        } catch let error as StoreError {
+            throw error
+        } catch {
+            guard let data = try? Data(contentsOf: dir.appendingPathComponent("project.backup.json")) else { throw error }
+            return try Self.decode(data)
+        }
+    }
+
+    static func decode(_ data: Data) throws -> Project {
+        struct Header: Decodable { var schemaVersion: Int }
+        let decoder = JSONDecoder()
+        let version = try decoder.decode(Header.self, from: data).schemaVersion
+        guard version <= Project.currentSchema else { throw StoreError.newerSchema(version) }
+        // Qui andranno le migrazioni: 1 -> 2, 2 -> 3... una funzione per passo.
+        return try decoder.decode(Project.self, from: data)
+    }
+}

@@ -1,0 +1,219 @@
+import Foundation
+
+// MARK: - Progetto
+
+public struct Project: Identifiable, Hashable, Codable, Sendable {
+    public static let currentSchema = 1
+
+    public var schemaVersion = Project.currentSchema
+    public var id: UUID
+    public var name: String
+    public var canvas: Canvas
+    /// File importati. Le clip li citano per ID: lo stesso file può comparire molte volte.
+    public var media: [UUID: MediaAsset]
+    /// Dal basso verso l'alto: l'indice 0 è la traccia principale.
+    public var tracks: [Track]
+
+    public init(id: UUID = UUID(), name: String, canvas: Canvas = .vertical1080,
+                media: [UUID: MediaAsset] = [:], tracks: [Track] = [Track(kind: .main)]) {
+        self.id = id
+        self.name = name
+        self.canvas = canvas
+        self.media = media
+        self.tracks = tracks
+    }
+
+    public var duration: MediaTime {
+        tracks.flatMap(\.clips).map(\.span.end).max() ?? .zero
+    }
+}
+
+public struct Canvas: Hashable, Codable, Sendable {
+    public enum ColorMode: String, Codable, Sendable { case sdrRec709, hdrHLG }
+
+    public var width: Int
+    public var height: Int
+    public var frameRate: FrameRate
+    public var colorMode: ColorMode
+
+    public init(width: Int, height: Int, frameRate: FrameRate, colorMode: ColorMode = .sdrRec709) {
+        self.width = width
+        self.height = height
+        self.frameRate = frameRate
+        self.colorMode = colorMode
+    }
+    public static let vertical1080 = Canvas(width: 1080, height: 1920, frameRate: .fps30)
+}
+
+public struct MediaAsset: Identifiable, Hashable, Codable, Sendable {
+    public enum Kind: String, Codable, Sendable { case video, audio, image }
+
+    public var id: UUID
+    public var kind: Kind
+    public var name: String
+    /// Relativo alla cartella del progetto: il contenitore dell'app cambia percorso
+    /// a ogni aggiornamento, quindi un percorso assoluto si romperebbe.
+    public var relativePath: String
+    public var duration: MediaTime
+    public var hasAudio: Bool
+
+    public init(id: UUID = UUID(), kind: Kind, name: String, relativePath: String,
+                duration: MediaTime, hasAudio: Bool) {
+        self.id = id
+        self.kind = kind
+        self.name = name
+        self.relativePath = relativePath
+        self.duration = duration
+        self.hasAudio = hasAudio
+    }
+}
+
+// MARK: - Tracce e clip
+
+public struct Track: Identifiable, Hashable, Codable, Sendable {
+    public enum Kind: String, Codable, Sendable { case main, overlay, text, sticker, adjustment, audio }
+
+    public var id: UUID
+    public var kind: Kind
+    public var clips: [Clip]     // sempre ordinate per `start`
+    public var isMuted: Bool
+    public var isHidden: Bool
+    public var isLocked: Bool
+
+    public init(id: UUID = UUID(), kind: Kind, clips: [Clip] = [],
+                isMuted: Bool = false, isHidden: Bool = false, isLocked: Bool = false) {
+        self.id = id
+        self.kind = kind
+        self.clips = clips
+        self.isMuted = isMuted
+        self.isHidden = isHidden
+        self.isLocked = isLocked
+    }
+
+    /// La traccia principale non ha buchi: le clip si agganciano l'una all'altra.
+    public var isMagnetic: Bool { kind == .main }
+}
+
+public struct Clip: Identifiable, Hashable, Codable, Sendable {
+    public var id: UUID
+    public var content: ClipContent
+    public var start: MediaTime
+    public var duration: MediaTime
+    public var speed: SpeedCurve
+
+    public var transform: ClipTransform
+    public var opacity: Animatable<Double>
+    public var volume: Animatable<Double>
+    public var effects: [Effect]
+    /// Transizione dalla clip precedente. La sua durata è la sovrapposizione tra le due.
+    public var transitionIn: Transition?
+    /// Clip con lo stesso valore si spostano insieme (video e audio separato).
+    public var linkID: UUID?
+
+    public init(id: UUID = UUID(), content: ClipContent, start: MediaTime = .zero, duration: MediaTime,
+                speed: SpeedCurve = .normal, transform: ClipTransform = .init(),
+                opacity: Animatable<Double> = .init(1), volume: Animatable<Double> = .init(1),
+                effects: [Effect] = [], transitionIn: Transition? = nil, linkID: UUID? = nil) {
+        self.id = id
+        self.content = content
+        self.start = start
+        self.duration = duration
+        self.speed = speed
+        self.transform = transform
+        self.opacity = opacity
+        self.volume = volume
+        self.effects = effects
+        self.transitionIn = transitionIn
+        self.linkID = linkID
+    }
+
+    public var span: TimeSpan { .init(start: start, duration: duration) }
+
+    public var media: MediaReference? {
+        if case .media(let reference) = content { return reference }
+        return nil
+    }
+}
+
+public enum ClipContent: Hashable, Codable, Sendable {
+    case media(MediaReference)
+    case text(TextContent)
+    case sticker(name: String)
+    /// Livello di regolazione: i suoi effetti valgono per tutto ciò che sta sotto.
+    case adjustment
+}
+
+public struct MediaReference: Hashable, Codable, Sendable {
+    public var assetID: UUID
+    public var sourceRange: TimeSpan
+    /// Vero quando l'audio è stato separato in una clip propria (taglio a J o a L).
+    public var audioDetached: Bool
+
+    public init(assetID: UUID, sourceRange: TimeSpan, audioDetached: Bool = false) {
+        self.assetID = assetID
+        self.sourceRange = sourceRange
+        self.audioDetached = audioDetached
+    }
+}
+
+public struct TextContent: Hashable, Codable, Sendable {
+    public struct Word: Hashable, Codable, Sendable {
+        public var text: String
+        public var span: TimeSpan    // relativo alla clip: serve ai sottotitoli animati
+        public init(text: String, span: TimeSpan) { self.text = text; self.span = span }
+    }
+    public var string: String
+    public var styleID: String
+    public var words: [Word]
+    public init(string: String, styleID: String = "default", words: [Word] = []) {
+        self.string = string
+        self.styleID = styleID
+        self.words = words
+    }
+}
+
+/// Posizione in frazioni del canvas: cambiare formato o risoluzione non sposta nulla.
+public struct ClipTransform: Hashable, Codable, Sendable {
+    public var position: Animatable<Vec2>     // (0,0) = centro
+    public var scale: Animatable<Double>      // 1 = adattata al canvas
+    public var rotation: Animatable<Double>   // radianti, senso orario
+
+    public init(position: Animatable<Vec2> = .init(.zero), scale: Animatable<Double> = .init(1),
+                rotation: Animatable<Double> = .init(0)) {
+        self.position = position
+        self.scale = scale
+        self.rotation = rotation
+    }
+}
+
+// MARK: - Effetti e transizioni
+
+/// Un effetto è un identificatore più parametri animabili. Aggiungerne uno non richiede
+/// di cambiare lo schema, e un progetto con effetti sconosciuti si riapre senza perderli.
+public struct Effect: Identifiable, Hashable, Codable, Sendable {
+    public struct Kind: RawRepresentable, Hashable, Codable, Sendable {
+        public var rawValue: String
+        public init(rawValue: String) { self.rawValue = rawValue }
+        public static let colorGrade = Kind(rawValue: "color.grade")
+    }
+
+    public var id: UUID
+    public var kind: Kind
+    public var isEnabled: Bool
+    public var parameters: [String: Animatable<Double>]
+
+    public init(id: UUID = UUID(), kind: Kind, isEnabled: Bool = true,
+                parameters: [String: Animatable<Double>] = [:]) {
+        self.id = id
+        self.kind = kind
+        self.isEnabled = isEnabled
+        self.parameters = parameters
+    }
+}
+
+public struct Transition: Hashable, Codable, Sendable {
+    public enum Kind: String, Codable, Sendable, CaseIterable { case dissolve, zoomBlur, glitch, slide }
+    public var kind: Kind
+    public var duration: MediaTime
+    public init(kind: Kind, duration: MediaTime) { self.kind = kind; self.duration = duration }
+}
