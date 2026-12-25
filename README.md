@@ -29,23 +29,21 @@ Per compilare solo la libreria, senza creare un'app, dalla cartella del pacchett
 
 ## Stato delle verifiche
 
-- **Libreria completa** (EditorCore, RenderEngine, EditorFeature): compilata con Xcode 26 per il simulatore iOS.
+- **Nel simulatore iOS 26.5 e iOS 27.2** (Xcode 26 e 27.1): app compilata; composizione, colori, orientamento,
+  anteprima ed export HEVC verificati dai test. Su iOS 27 resta da confermare la prova dei tocchi.
 - **EditorCore**: 23 test superati su Linux con Swift 6.0.2.
-- **Shader delle transizioni**: il sorgente è stato eseguito su CPU; a 0% e 100% l'immagine coincide con l'originale.
-- **Da provare**: anteprima, gesture ed export non sono mai stati eseguiti. `App/` non è ancora stata compilata.
+- **Da provare su un iPhone vero**: fluidità, video 4K e HDR, consumo, importazione da Foto.
 - RenderEngine ed EditorFeature usano la modalità linguaggio Swift 5: il passaggio a Swift 6 è ancora da fare.
 
 ## iOS 27
 
-Sul forum Apple (https://developer.apple.com/forums/thread/837179) è segnalato che, compilando con Xcode 27,
-un `AVPlayerItem` con compositor personalizzato fallisce con `-11800 / -12784`. Un altro progetto lo ha misurato
-sul simulatore iOS 27, dove invece export e `AVAssetReader` funzionano
-(https://github.com/arnaudmaillet/core-platform-ios/pull/170). Il comportamento sui dispositivi non è documentato.
+Sul forum Apple (https://developer.apple.com/forums/thread/837179) è segnalato che un `AVPlayerItem` con compositor
+personalizzato fallisce con `-11800 / -12784`. Nelle prove di questo pacchetto, sul simulatore iOS 27.2, il codice
+`-12784` compare nel registro ma anteprima ed export funzionano. Resta da verificare su un iPhone con iOS 27.
 
-- Primo controllo: iPhone fisico, oppure simulatore iOS 26.5.
-- Se fallisce anche lì: togliere `videoComposition` dall'`AVPlayerItem`, che resta come orologio e audio, e
-  leggere i fotogrammi con `AVAssetReaderVideoCompositionOutput` verso `AVSampleBufferDisplayLayer`.
-  Compositor, renderer e shader restano identici.
+Se lì fallisse: togliere `videoComposition` dall'`AVPlayerItem`, che resta come orologio e audio, e leggere i
+fotogrammi con `AVAssetReaderVideoCompositionOutput` verso `AVSampleBufferDisplayLayer`.
+Compositor, renderer e shader restano identici.
 
 ## Non ancora presenti
 

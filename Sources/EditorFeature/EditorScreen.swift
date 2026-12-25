@@ -55,9 +55,11 @@ public struct EditorScreen<Importer: View>: View {
             Text(timecode(session.engine.currentTime))
                 .font(.system(.footnote, design: .monospaced))
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityIdentifier("timecode")
             Button("Riproduci o metti in pausa", systemImage: session.engine.isPlaying ? "pause.fill" : "play.fill") {
                 session.engine.togglePlayback()
             }
+            .accessibilityValue(session.engine.isPlaying ? "in riproduzione" : "in pausa")
             HStack(spacing: 20) {
                 Button("Annulla", systemImage: "arrow.uturn.backward") { session.undo() }
                     .disabled(!session.canUndo)
