@@ -1,4 +1,4 @@
-name: Compila
+name: Compila e prova
 
 on:
   push:
@@ -7,37 +7,81 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: prova-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  build:
-    runs-on: macos-26
-    timeout-minutes: 30
+  prova:
+    name: ${{ matrix.nome }}
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { nome: iOS 26, mac: macos-26 }
+          - { nome: iOS 27, mac: xcode-27 }
+    defaults:
+      run:
+        working-directory: App
     steps:
       - uses: actions/checkout@v5
-
-      - name: Versione di Xcode e schemi disponibili
-        run: |
-          xcodebuild -version
-          xcodebuild -list
 
       - name: Compilatore degli shader Metal
         run: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
 
-      - name: Compilazione
+      - name: Avvio del simulatore
+        run: |
+          xcodebuild -version
+          xcrun simctl list devices available -j > /tmp/sim.json
+          python3 - <<'PY' >> "$GITHUB_ENV"
+          import json, re
+          best = None
+          for runtime, devices in json.load(open('/tmp/sim.json'))['devices'].items():
+              m = re.search(r'iOS-(\d+)-(\d+)', runtime)
+              if not m or int(m[1]) < 26: continue
+              for d in devices:
+                  if not d['name'].startswith('iPhone'): continue
+                  key = ((int(m[1]), int(m[2])), 'Pro' in d['name'] and 'Max' not in d['name'], d['name'])
+                  if best is None or key > best[0]: best = (key, d['udid'], d['name'])
+          assert best, 'nessun iPhone con iOS 26 o successivo'
+          print(f"SIM={best[1]}")
+          print(f"SIM_NOME={best[2]}, iOS {best[0][0][0]}.{best[0][0][1]}")
+          PY
+
+      - name: Compilazione dell'app
         run: |
           set -o pipefail
-          xcodebuild -scheme VideoEditorKit \
-            -destination 'generic/platform=iOS Simulator' \
-            CODE_SIGNING_ALLOWED=NO build 2>&1 | tee build.log
+          echo "Simulatore: $SIM_NOME"
+          xcrun simctl boot "$SIM" || true
+          mkdir -p Risultati
+          xcodebuild build-for-testing -project Ediph.xcodeproj -scheme Ediph \
+            -destination "id=$SIM" -derivedDataPath /tmp/dd CODE_SIGN_IDENTITY=- 2>&1 | tee Risultati/compilazione.log
 
-      - name: Riepilogo errori
-        if: failure()
+      - name: Prove
         run: |
-          { echo '### Errori'; echo '```'; grep -E 'error:' build.log | sort -u | head -60; echo '```'; } >> "$GITHUB_STEP_SUMMARY" || true
+          set -o pipefail
+          xcrun simctl bootstatus "$SIM" -b
+          xcodebuild test-without-building -project Ediph.xcodeproj -scheme Ediph \
+            -destination "id=$SIM" -derivedDataPath /tmp/dd -resultBundlePath /tmp/prove.xcresult \
+            2>&1 | tee Risultati/prove.log
 
-      - name: Conserva il log
+      - name: Riepilogo
+        if: always()
+        run: |
+          {
+            echo "### ${{ matrix.nome }} ($SIM_NOME)"
+            echo '```'
+            cat Risultati/esito.txt 2>/dev/null || echo 'nessun esito registrato'
+            grep -hE 'error:|Test Case .*(passed|failed)' Risultati/*.log 2>/dev/null | sort -u | head -60
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Risultati
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: build-log
-          path: build.log
+          name: risultati ${{ matrix.nome }}
+          path: App/Risultati
           if-no-files-found: ignore
