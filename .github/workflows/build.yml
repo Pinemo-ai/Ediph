@@ -1,0 +1,43 @@
+name: Compila
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Versione di Xcode e schemi disponibili
+        run: |
+          xcodebuild -version
+          xcodebuild -list
+
+      - name: Compilatore degli shader Metal
+        run: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
+
+      - name: Compilazione
+        run: |
+          set -o pipefail
+          xcodebuild -scheme VideoEditorKit \
+            -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO build 2>&1 | tee build.log
+
+      - name: Riepilogo errori
+        if: failure()
+        run: |
+          { echo '### Errori'; echo '```'; grep -E 'error:' build.log | sort -u | head -60; echo '```'; } >> "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Conserva il log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+          if-no-files-found: ignore
