@@ -1,3 +1,6 @@
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 import Foundation
 
 /// Geometria della timeline: tempo <-> punti, rettangoli, hit test. Nessuna dipendenza da
