@@ -79,7 +79,8 @@ public final class PlaybackEngine {
             } catch is CancellationError {
             } catch {
                 guard !Task.isCancelled else { return }
-                state = .failed(error.localizedDescription)
+                // Il testo di sistema è generico: si mostra anche il dettaglio.
+                state = .failed("Montaggio non riuscito: \(error)")
             }
         }
     }

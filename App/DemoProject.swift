@@ -17,10 +17,12 @@ enum DemoProject {
             }
             let copy = folder.appendingPathComponent("\(name).mp4")
             try FileManager.default.copyItem(at: source, to: copy)
-            guard let track = try await AVURLAsset(url: copy).loadTracks(withMediaType: .video).first else {
+            let file = AVURLAsset(url: copy)     // tenuto vivo finché si usa la traccia
+            guard let track = try await file.loadTracks(withMediaType: .video).first else {
                 throw CocoaError(.fileReadCorruptFile)
             }
             let duration = MediaTime(try await track.load(.timeRange).duration)
+            withExtendedLifetime(file) {}
             let asset = MediaAsset(kind: .video, name: name, relativePath: "media/\(name).mp4",
                                    duration: duration, hasAudio: true)
             project.media[asset.id] = asset

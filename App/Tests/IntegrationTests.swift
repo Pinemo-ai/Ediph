@@ -47,7 +47,14 @@ final class IntegrationTests: XCTestCase {
     /// Fotogrammi singoli attraverso il compositor, senza player né encoder.
     func testFrames() async throws {
         let (project, store) = try await demo()
-        let timeline = try await CompositionBuilder(mediaRoot: store.folder(project.id)).build(project)
+        let timeline: BuiltTimeline
+        do {
+            timeline = try await CompositionBuilder(mediaRoot: store.folder(project.id)).build(project)
+            note("composizione costruita, \(timeline.composition.tracks.count) tracce")
+        } catch {
+            note("ERRORE composizione: \(error)")
+            throw error
+        }
         let generator = AVAssetImageGenerator(asset: timeline.composition)
         generator.videoComposition = timeline.videoComposition(for: project)
         generator.requestedTimeToleranceBefore = .zero

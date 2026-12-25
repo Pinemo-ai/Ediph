@@ -12,12 +12,16 @@ public struct BuiltTimeline: @unchecked Sendable {
 public enum BuildError: Error, Sendable {
     case unknownMedia(UUID)
     case missingTrack(String)
+    case insertion(String)
 }
 
 /// Traduce il progetto in `AVMutableComposition`. È un actor perché tiene in cache gli
 /// asset aperti: aprire un file 4K costa decine di millisecondi, riusarlo quasi nulla.
 public actor CompositionBuilder {
     private struct Opened {
+        /// `AVAssetTrack.asset` è un riferimento debole: se l'asset viene liberato,
+        /// `insertTimeRange` fallisce con -11800 / -12780. Va tenuto vivo qui.
+        let asset: AVURLAsset
         var video: AVAssetTrack?
         var audio: AVAssetTrack?
         var size = Vec2.zero
@@ -36,7 +40,7 @@ public actor CompositionBuilder {
         let url = mediaRoot.appendingPathComponent(media.relativePath)
         if let hit = cache[url] { return hit }
         let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
-        var opened = Opened()
+        var opened = Opened(asset: asset)
         opened.audio = try await asset.loadTracks(withMediaType: .audio).first
         if let video = try await asset.loadTracks(withMediaType: .video).first {
             let (size, t) = try await video.load(.naturalSize, .preferredTransform)
@@ -109,7 +113,12 @@ public actor CompositionBuilder {
     private static func insert(_ clip: Clip, from source: AVAssetTrack, into track: AVMutableCompositionTrack) throws {
         for part in clip.speedSegments() {
             let at = part.target.start.cmTime
-            try track.insertTimeRange(part.source.cmTimeRange, of: source, at: at)
+            do {
+                try track.insertTimeRange(part.source.cmTimeRange, of: source, at: at)
+            } catch {
+                throw BuildError.insertion("\(source.mediaType.rawValue), sorgente da \(part.source.start.seconds) s "
+                    + "per \(part.source.duration.seconds) s, a \(part.target.start.seconds) s: \(error)")
+            }
             if part.source.duration != part.target.duration {
                 track.scaleTimeRange(CMTimeRange(start: at, duration: part.source.duration.cmTime),
                                      toDuration: part.target.duration.cmTime)
