@@ -5,13 +5,18 @@ import Foundation
 /// Esporta con lo stesso compositor dell'anteprima: ciò che si vede è ciò che si ottiene.
 public struct ProjectExporter: Sendable {
     let mediaRoot: URL
-    public init(mediaRoot: URL) { self.mediaRoot = mediaRoot }
+    let preset: String
+
+    public init(mediaRoot: URL, preset: String = AVAssetExportPresetHEVCHighestQuality) {
+        self.mediaRoot = mediaRoot
+        self.preset = preset
+    }
 
     public func export(_ project: Project, to url: URL,
                        progress: @escaping @Sendable (Double) -> Void) async throws {
         let timeline = try await CompositionBuilder(mediaRoot: mediaRoot).build(project)
         guard let session = AVAssetExportSession(asset: timeline.composition,
-                                                 presetName: AVAssetExportPresetHEVCHighestQuality) else {
+                                                 presetName: preset) else {
             throw RenderError.commandFailed("export session")
         }
         session.videoComposition = timeline.videoComposition(for: project)

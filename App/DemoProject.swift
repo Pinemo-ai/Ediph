@@ -1,0 +1,36 @@
+import AVFoundation
+import EditorCore
+import Foundation
+import RenderEngine
+
+/// Montaggio di prova con i due video inclusi nell'app.
+/// `demo-b` è registrato in orizzontale con una rotazione allegata, come i video dell'iPhone.
+enum DemoProject {
+    static func make(in store: ProjectStore) async throws -> Project {
+        var project = Project(name: "Prova", canvas: Canvas(width: 720, height: 1280, frameRate: .fps30))
+        let folder = store.mediaFolder(project.id)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+
+        for name in ["demo-a", "demo-b"] {
+            guard let source = Bundle.main.url(forResource: name, withExtension: "mp4") else {
+                throw CocoaError(.fileNoSuchFile)
+            }
+            let copy = folder.appendingPathComponent("\(name).mp4")
+            try FileManager.default.copyItem(at: source, to: copy)
+            guard let track = try await AVURLAsset(url: copy).loadTracks(withMediaType: .video).first else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            let duration = MediaTime(try await track.load(.timeRange).duration)
+            let asset = MediaAsset(kind: .video, name: name, relativePath: "media/\(name).mp4",
+                                   duration: duration, hasAudio: true)
+            project.media[asset.id] = asset
+            project.appendToMain(Clip(
+                content: .media(.init(assetID: asset.id, sourceRange: .init(start: .zero, duration: duration))),
+                duration: duration))
+        }
+        try project.setTransition(.init(kind: .zoomBlur, duration: MediaTime(seconds: 1)),
+                                  into: project.tracks[0].clips[1].id)
+        try await store.save(project)
+        return project
+    }
+}

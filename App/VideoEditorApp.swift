@@ -40,7 +40,10 @@ struct VideoEditorApp: App {
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
         do {
             let project: Project
-            if let id = UUID(uuidString: lastProject),
+            if ProcessInfo.processInfo.arguments.contains("-demo") {
+                // Usato dai test: un montaggio pronto, senza passare da Foto.
+                project = try await DemoProject.make(in: store)
+            } else if let id = UUID(uuidString: lastProject),
                FileManager.default.fileExists(atPath: store.folder(id).path) {
                 project = try await store.load(id)
             } else {

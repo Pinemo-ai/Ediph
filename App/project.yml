@@ -1,0 +1,67 @@
+# Sorgente di Ediph.xcodeproj (XcodeGen). Serve solo per rigenerarlo.
+name: Ediph
+options:
+  bundleIdPrefix: ai.pinemo
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+packages:
+  VideoEditorKit:
+    path: ..
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  Ediph:
+    type: application
+    platform: iOS
+    sources:
+      - VideoEditorApp.swift
+      - DemoProject.swift
+      - path: Demo
+        buildPhase: resources
+    dependencies:
+      - package: VideoEditorKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ai.pinemo.ediph
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Ediph
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
+  EdiphTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [Tests]
+    dependencies:
+      - target: Ediph
+      - package: VideoEditorKit
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+  EdiphUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: Ediph
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  Ediph:
+    build:
+      targets:
+        Ediph: all
+        EdiphTests: [test]
+        EdiphUITests: [test]
+    test:
+      targets:
+        - name: EdiphTests
+          parallelizable: false
+        - name: EdiphUITests
+          parallelizable: false

@@ -31,7 +31,9 @@ final class MetalRenderer: @unchecked Sendable {
     private let queue: any MTLCommandQueue
     private let layerPipeline: any MTLRenderPipelineState
     private let transitionPipeline: any MTLRenderPipelineState
-    private let adjustmentPipeline: any MTLRenderPipelineState
+    /// nil dove la GPU non sa rileggere il pixel già disegnato (possibile nel simulatore):
+    /// il livello di regolazione allora non ha effetto, ma tutto il resto funziona.
+    private let adjustmentPipeline: (any MTLRenderPipelineState)?
     private let cache: CVMetalTextureCache
 
     private init() throws {
@@ -59,7 +61,7 @@ final class MetalRenderer: @unchecked Sendable {
         }
         layerPipeline = try pipeline("layer_fragment", blending: true)
         transitionPipeline = try pipeline("transition_fragment", blending: true)
-        adjustmentPipeline = try pipeline("adjustment_fragment", blending: false)
+        adjustmentPipeline = try? pipeline("adjustment_fragment", blending: false)
 
         var cache: CVMetalTextureCache?
         let status = CVMetalTextureCacheCreate(kCFAllocatorDefault, nil, device, nil, &cache)
@@ -121,6 +123,7 @@ final class MetalRenderer: @unchecked Sendable {
                 bind(b, 1)
                 bind(t, 2)
             case .adjustment(let u):
+                guard let adjustmentPipeline else { continue }
                 encoder.setRenderPipelineState(adjustmentPipeline)
                 bind(u, 0)
             }
