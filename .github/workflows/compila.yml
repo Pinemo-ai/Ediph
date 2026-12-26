@@ -1,0 +1,40 @@
+name: Solo compilazione
+
+# Solo su richiesta: scheda Actions > Solo compilazione > Run workflow.
+# Compila per iPhone senza firma e senza simulatore: è anche l'unico controllo del
+# rallentatore fluido, che nel simulatore non esiste.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compila:
+    name: iPhone
+    runs-on: macos-26
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: App
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Compilatore degli shader Metal
+        run: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
+
+      - name: Compilazione
+        run: |
+          set -o pipefail
+          xcodebuild -version
+          xcodebuild build -project Ediph.xcodeproj -scheme Ediph \
+            -destination 'generic/platform=iOS' -derivedDataPath /tmp/dd CODE_SIGNING_ALLOWED=NO 2>&1 | tee /tmp/compilazione.log
+
+      - name: Riepilogo
+        if: always()
+        run: |
+          {
+            echo '```'
+            grep -E 'error:|BUILD (SUCCEEDED|FAILED)' /tmp/compilazione.log | sort -u | head -80
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY" || true
