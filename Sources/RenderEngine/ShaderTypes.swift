@@ -10,18 +10,36 @@ struct LayerUniforms {
     var gain: SIMD4<Float>
     var tone: SIMD4<Float>
     var options: SIMD4<Float>
+    var fx: SIMD4<Float>
+    var fx2: SIMD4<Float>
+    var mask: SIMD4<Float>
+    var mask2: SIMD4<Float>
 
-    init(matrix m: Affine, grade g: ColorGrade, opacity: Double) {
+    /// `aspect`: larghezza/altezza del sorgente, per effetti che devono restare rotondi.
+    init(clip: Clip, at time: MediaTime, matrix m: Affine, opacity: Double, aspect: Double,
+         hasCube: Bool, hasMatte: Bool) {
         canvasToUV = simd_float3x3(
             SIMD3<Float>(Float(m.a), Float(m.b), 0),
             SIMD3<Float>(Float(m.c), Float(m.d), 0),
             SIMD3<Float>(Float(m.tx), Float(m.ty), 1))
+        let g = clip.colorGrade(at: time)
         func rgb(_ v: [Double]) -> SIMD4<Float> { .init(Float(v[0]), Float(v[1]), Float(v[2]), 0) }
+        func fxValue(_ kind: Effect.Kind) -> Float { Float(clip.value(kind, at: time)) }
+        func maskValue(_ key: String, _ fallback: Double) -> Float {
+            Float(clip.value(.mask, key, default: fallback, at: time))
+        }
         lift = rgb(g.lift)
         gammaRGB = rgb(g.gamma)
         gain = rgb(g.gain)
         tone = .init(Float(g.exposure), Float(g.contrast), Float(g.saturation), Float(g.temperature))
-        options = .init(Float(opacity), 0, 0, 0)
+        // Il tempo riparte ogni minuto: in virgola mobile a 32 bit resta preciso.
+        let seconds = Float(time.seconds.truncatingRemainder(dividingBy: 60))
+        options = .init(Float(opacity), hasCube ? 1 : 0, hasMatte ? 1 : 0, seconds)
+        fx = .init(fxValue(.vignette), fxValue(.grain), fxValue(.rgbSplit), fxValue(.pixelate))
+        let shape: Float = clip.effect(.mask) == nil ? 0 : maskValue("shape", 2)
+        fx2 = .init(fxValue(.blur), fxValue(.sharpen), Float(aspect), shape)
+        mask = .init(maskValue("x", 0.5), maskValue("y", 0.5), maskValue("w", 0.35), maskValue("h", 0.35))
+        mask2 = .init(maskValue("feather", 0.1), maskValue("invert", 0), maskValue("rotation", 0), 0)
     }
 }
 

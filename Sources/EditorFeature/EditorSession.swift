@@ -3,6 +3,37 @@ import Foundation
 import Observation
 import RenderEngine
 
+public enum Tool: String, Identifiable, CaseIterable, Sendable {
+    case text, stickers, audio, speed, color, effects, mask, transition, subtitles, format
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .text: "Testo"
+        case .stickers: "Sticker"
+        case .audio: "Audio"
+        case .speed: "Velocità"
+        case .color: "Colore"
+        case .effects: "Effetti"
+        case .mask: "Maschera"
+        case .transition: "Transizione"
+        case .subtitles: "Sottotitoli"
+        case .format: "Formato"
+        }
+    }
+
+    func isAvailable(for clip: Clip?) -> Bool {
+        switch self {
+        case .stickers, .subtitles, .format: return true
+        case .transition: return false
+        case .text: if case .text = clip?.content { return true } else { return false }
+        case .audio, .speed: return clip?.media != nil
+        case .color: return clip != nil
+        case .effects, .mask: return clip != nil
+        }
+    }
+}
+
 /// Stato unico dell'editor. Le viste leggono, i comandi passano tutti da qui:
 /// ogni modifica produce un nuovo `Project`, entra nella cronologia, aggiorna
 /// l'anteprima e programma il salvataggio.
@@ -16,12 +47,20 @@ public final class EditorSession {
     public private(set) var window = TimeSpan(start: .zero, duration: .init(seconds: 60))
     public private(set) var isInteracting = false
     public var message: String?
+    /// Pannello aperto sotto la timeline.
+    public var tool: Tool?
+    /// Giunzione tra due clip scelta per la transizione.
+    public private(set) var junction: Clip.ID?
 
     @ObservationIgnored public let engine: PlaybackEngine
     @ObservationIgnored public let store: ProjectStore
     @ObservationIgnored private var history: History<Project>
     @ObservationIgnored private var interactionBase: Project?
     @ObservationIgnored private var viewportWidth = 390.0
+    @ObservationIgnored public let thumbnails = ThumbnailStore()
+    @ObservationIgnored public let audio = AudioAnalyzer()
+    public let recorder = VoiceRecorder()
+    @ObservationIgnored private var voiceover: (id: UUID, url: URL, start: MediaTime)?
 
     public init(project: Project, store: ProjectStore) {
         self.project = project
@@ -87,13 +126,17 @@ public final class EditorSession {
 
     private func show(_ next: Project) {
         project = next
-        if let selection, next.clip(selection) == nil { self.selection = nil }
+        if let selection, next.clip(selection) == nil { select(nil) }
+        if let junction, next.clip(junction) == nil { self.junction = nil; if tool == .transition { tool = nil } }
         engine.update(next)
         Task { [store] in await store.scheduleSave(next) }
     }
 
     public func undo() { history.undo(); show(history.present) }
     public func redo() { history.redo(); show(history.present) }
+
+    /// Errori nati nelle viste (importazione di file).
+    func show(_ error: any Error) { report(error) }
 
     private func report(_ error: any Error) {
         message = switch error as? EditError {
@@ -102,7 +145,19 @@ public final class EditorSession {
         case .noAudio: "Questa clip non ha audio da separare"
         case .incompatibleTrack: "Operazione non disponibile su questa clip"
         case .clipNotFound: "Clip non trovata"
-        case nil: error.localizedDescription
+        case nil: Self.describe(error)
+        }
+    }
+
+    private static func describe(_ error: any Error) -> String {
+        switch error {
+        case TranscriptionError.unavailable: "I sottotitoli automatici non sono disponibili su questo iPhone"
+        case TranscriptionError.unsupportedLanguage: "Lingua non supportata"
+        case TranscriptionError.noAudio: "Il montaggio non contiene voce da trascrivere"
+        case CubeLUT.ParseError.unsupported1D: "Le LUT 1D non sono supportate: serve un file .cube 3D"
+        case is CubeLUT.ParseError: "Il file .cube non è valido"
+        case PhotoLibrary.SaveError.denied: "Consenti l'accesso a Foto in Impostazioni"
+        default: error.localizedDescription
         }
     }
 
@@ -116,7 +171,7 @@ public final class EditorSession {
         guard let target else { message = "Nessuna clip sotto il cursore"; return }
         var created: Clip.ID?
         perform { created = try $0.split(target, at: time) }
-        if let created { selection = created }
+        if let created { select(created) }
     }
 
     public func deleteSelection() {
@@ -129,53 +184,248 @@ public final class EditorSession {
         perform { try $0.detachAudio(selection) }
     }
 
-    public func setSpeed(_ curve: SpeedCurve) {
-        guard let selection else { return }
-        perform { try $0.setSpeed(curve, for: selection) }
-    }
-
-    public func setTransition(_ kind: Transition.Kind?) {
-        guard let selection else { return }
+    public func setTransition(_ kind: Transition.Kind?, seconds: Double, into id: Clip.ID) {
         perform {
-            try $0.setTransition(kind.map { Transition(kind: $0, duration: .init(seconds: 0.6)) }, into: selection)
+            try $0.setTransition(kind.map { Transition(kind: $0, duration: .init(seconds: seconds)) }, into: id)
         }
     }
 
-    /// Scrive un parametro del colore, con keyframe se il parametro è già animato.
-    public func setGrade(_ key: String, _ value: Double) {
-        guard let selection else { return }
-        let now = engine.currentTime
-        updateInteraction { project in
-            try project.update(selection) { clip in
-                let i = clip.effects.firstIndex { $0.kind == .colorGrade } ?? {
-                    clip.effects.append(Effect(kind: .colorGrade))
-                    return clip.effects.count - 1
-                }()
-                var parameter = clip.effects[i].parameters[key] ?? Animatable(value)
-                parameter.set(value, at: now - clip.start)
-                clip.effects[i].parameters[key] = parameter
+    public func applyTransitionToAll(_ transition: Transition) {
+        perform { project in
+            for clip in project.tracks.first(where: \.isMagnetic)?.clips.dropFirst() ?? [] {
+                try project.setTransition(transition, into: clip.id)
             }
         }
     }
 
-    /// Aggiunge un file già copiato nella cartella `media` del progetto.
-    public func append(_ asset: MediaAsset) {
+    public func duplicateSelection() {
+        guard let selection else { return }
+        var created: Clip.ID?
+        perform { created = try $0.duplicate(selection) }
+        if let created { self.selection = created }
+    }
+
+    public func toggleOverlay() {
+        guard let selection else { return }
+        perform { try $0.toggleOverlay(selection) }
+    }
+
+    // MARK: Parametri della clip selezionata
+
+    /// Istante corrente relativo alla clip selezionata.
+    public var localTime: MediaTime {
+        guard let clip = selectedClip else { return .zero }
+        return (engine.currentTime - clip.start).clamped(.zero, clip.duration)
+    }
+
+    /// La clip selezionata com'era all'inizio del gesto in corso.
+    var baseClip: Clip? { selection.flatMap { id in (interactionBase ?? project).clip(id) } }
+
+    /// Modifica singola alla clip selezionata.
+    public func editClip(_ change: @escaping (inout Clip) -> Void) {
+        guard let selection else { return }
+        perform { try $0.update(selection, change) }
+    }
+
+    /// Modifica continua: va tra `beginInteraction` e `endInteraction`.
+    public func dragClip(_ change: @escaping (inout Clip, MediaTime) -> Void) {
+        guard let selection else { return }
+        let local = localTime
+        updateInteraction { try $0.update(selection) { change(&$0, local) } }
+    }
+
+    /// Scrive un parametro di effetto, con keyframe se il parametro è già animato.
+    public func setParameter(_ kind: Effect.Kind, _ key: String, _ value: Double) {
+        dragClip { clip, local in
+            clip.editEffect(kind) { effect in
+                var parameter = effect.parameters[key] ?? Animatable(value)
+                parameter.set(value, at: local)
+                effect.parameters[key] = parameter
+            }
+        }
+    }
+
+    public func parameter(_ kind: Effect.Kind, _ key: String, default fallback: Double) -> Double {
+        selectedClip?.effects.first { $0.kind == kind }?.parameters[key]?.value(at: localTime) ?? fallback
+    }
+
+    public func toggleKeyframe() {
+        let local = localTime, tolerance = project.canvas.frameRate.frameDuration
+        editClip { $0.toggleTransformKeyframe(at: local, tolerance: tolerance) }
+    }
+
+    public var isOnKeyframe: Bool {
+        let local = localTime, tolerance = project.canvas.frameRate.frameDuration.ticks
+        return selectedClip?.transform.scale.keyframes.contains { abs(($0.time - local).ticks) <= tolerance } ?? false
+    }
+
+    // MARK: Aggiunta di contenuti
+
+    /// Aggiunge un file già copiato nella cartella `media` del progetto, dove si trova il cursore.
+    @discardableResult
+    public func add(_ asset: MediaAsset, after previous: Clip.ID? = nil) -> Clip.ID {
+        let now = engine.currentTime
+        // Un'immagine non ha durata propria: quattro secondi, poi si allunga a piacere.
+        let duration = asset.kind == .image ? MediaTime(seconds: 4) : asset.duration
+        let clip = Clip(content: .media(.init(assetID: asset.id, sourceRange: .init(start: .zero, duration: duration))),
+                        start: now, duration: duration)
         perform { project in
             project.media[asset.id] = asset
-            let clip = Clip(content: .media(.init(assetID: asset.id,
-                                                  sourceRange: .init(start: .zero, duration: asset.duration))),
-                            duration: asset.duration)
             if asset.kind == .audio {
                 project.place(clip, onKind: .audio)
             } else {
-                project.appendToMain(clip)
+                project.insertIntoMain(clip, at: now, after: previous)
             }
+        }
+        return clip.id
+    }
+
+    public func addText() {
+        let clip = Clip(content: .text(.init(string: "Il tuo testo", style: TextStyle.presets[0].style)),
+                        start: engine.currentTime, duration: .init(seconds: 3))
+        perform { $0.place(clip, onKind: .text) }
+        selection = clip.id
+        tool = .text
+    }
+
+    public func addSticker(_ name: String) {
+        let clip = Clip(content: .sticker(name: name), start: engine.currentTime, duration: .init(seconds: 3))
+        perform { $0.place(clip, onKind: .sticker) }
+        selection = clip.id
+        tool = nil
+    }
+
+    public func addAdjustment() {
+        let start = engine.currentTime
+        let end = max(project.duration, start + MediaTime(seconds: 1))
+        let clip = Clip(content: .adjustment, start: start, duration: min(end - start, .init(seconds: 5)))
+        perform { $0.place(clip, onKind: .adjustment) }
+        selection = clip.id
+        tool = .color
+    }
+
+    public func setCanvas(_ change: (inout Canvas) -> Void) {
+        perform { change(&$0.canvas) }
+    }
+
+    // MARK: Lavori in background
+
+    /// Un solo lavoro lungo per volta, con descrizione e annullamento.
+    public private(set) var job: String?
+    @ObservationIgnored private var jobTask: Task<Void, Never>?
+
+    public func cancelJob() { jobTask?.cancel() }
+
+    func run(_ title: String, _ work: @escaping @MainActor () async throws -> Void) {
+        guard job == nil else { message = "Attendi la fine di: \(job ?? "")"; return }
+        job = title
+        jobTask = Task {
+            do {
+                try await work()
+            } catch is CancellationError {
+            } catch {
+                report(error)
+            }
+            job = nil
+        }
+    }
+
+    public func url(of clip: Clip) -> URL? {
+        guard let reference = clip.media, let asset = project.media[reference.assetID] else { return nil }
+        return store.folder(project.id).appendingPathComponent(asset.relativePath)
+    }
+
+    public func detectBeats() {
+        guard let clip = selectedClip, let url = url(of: clip), let id = clip.media?.assetID else { return }
+        run("Ricerca dei battiti") { [self] in
+            let beats = try await audio.beats(for: url)
+            try Task.checkCancellation()
+            guard !beats.isEmpty else { message = "Nessun ritmo riconoscibile in questo brano"; return }
+            perform { $0.media[id]?.beats = beats }
+        }
+    }
+
+    /// Abbassa la clip audio selezionata dove si parla nelle altre clip.
+    public func duckUnderVoice() {
+        guard let music = selection else { return }
+        run("Analisi della voce") { [self] in
+            var voice: [TimeSpan] = []
+            for track in project.tracks where !track.isMuted {
+                for clip in track.clips where clip.id != music {
+                    guard let m = clip.media, !m.audioDetached, project.media[m.assetID]?.hasAudio == true,
+                          let url = url(of: clip), let levels = await audio.levels(for: url) else { continue }
+                    try Task.checkCancellation()
+                    voice += VoiceActivity.spans(levels).compactMap { clip.timelineSpan(ofSource: $0) }
+                }
+            }
+            guard !voice.isEmpty else { message = "Nessuna voce trovata nelle altre clip"; return }
+            perform { try $0.duck(music, under: voice) }
+        }
+    }
+
+    public func generateSubtitles(locale: Locale, style: TextStyle) {
+        run("Trascrizione") { [self] in
+            let words = try await Transcriber(mediaRoot: store.folder(project.id)).words(in: project, locale: locale)
+            try Task.checkCancellation()
+            let clips = SubtitleBuilder.clips(from: words, style: style)
+            guard !clips.isEmpty else { message = "Nessuna parola riconosciuta"; return }
+            perform { $0.replaceSubtitles(with: clips) }
+        }
+    }
+
+    // MARK: Voce fuori campo
+
+    public func toggleVoiceover() {
+        if recorder.isRecording { finishVoiceover() } else { startVoiceover() }
+    }
+
+    private func startVoiceover() {
+        let id = UUID(), folder = store.mediaFolder(project.id)
+        let url = folder.appendingPathComponent("\(id.uuidString).m4a")
+        let start = engine.currentTime
+        Task {
+            do {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                try await recorder.start(to: url)
+                voiceover = (id, url, start)
+                if engine.state == .ready, !engine.isPlaying, start < project.duration { engine.togglePlayback() }
+            } catch {
+                message = "Registrazione non avviata: consenti il microfono in Impostazioni"
+            }
+        }
+    }
+
+    private func finishVoiceover() {
+        recorder.stop()
+        engine.pause()
+        guard let take = voiceover else { return }
+        voiceover = nil
+        Task {
+            guard let asset = try? await MediaImporter.describe(take.url, id: take.id, name: "Voce", kind: .audio) else {
+                message = "Registrazione vuota"
+                return
+            }
+            let clip = Clip(content: .media(.init(assetID: asset.id, sourceRange: .init(start: .zero, duration: asset.duration))),
+                            start: take.start, duration: asset.duration)
+            perform { $0.media[asset.id] = asset; $0.place(clip, onKind: .audio) }
+            selection = clip.id
         }
     }
 
     // MARK: Selezione, zoom, finestra visibile
 
-    public func select(_ id: Clip.ID?) { selection = id }
+    public func select(_ id: Clip.ID?) {
+        selection = id
+        junction = nil
+        // Un pannello che non riguarda la nuova selezione si chiude da solo.
+        if let tool, !tool.isAvailable(for: selectedClip) { self.tool = nil }
+    }
+
+    public func openTransition(_ id: Clip.ID) {
+        selection = nil
+        junction = id
+        tool = .transition
+    }
 
     public func setZoom(_ pointsPerSecond: Double) {
         layout = TimelineLayout(pointsPerSecond: pointsPerSecond)

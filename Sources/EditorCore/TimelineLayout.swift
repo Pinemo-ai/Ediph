@@ -44,14 +44,29 @@ public struct TimelineLayout: Hashable, Sendable {
     }
 
     public func frame(of clip: Clip, trackIndex: Int, in project: Project) -> CGRect {
-        CGRect(x: x(clip.start), y: rowY(trackIndex: trackIndex, in: project),
-               width: x(clip.duration), height: height(project.tracks[trackIndex]))
+        let track = project.tracks[trackIndex]
+        var start = x(clip.start), end = x(clip.span.end)
+        if track.isMagnetic, let i = track.clips.firstIndex(where: { $0.id == clip.id }) {
+            // Le clip in transizione si sovrappongono nel tempo; sullo schermo si incontrano a metà.
+            if let t = clip.transitionIn { start += x(t.duration) / 2 }
+            if i + 1 < track.clips.count, let t = track.clips[i + 1].transitionIn { end -= x(t.duration) / 2 }
+        }
+        return CGRect(x: start, y: rowY(trackIndex: trackIndex, in: project),
+                      width: max(end - start, 1), height: height(track))
+    }
+
+    /// Punti d'incontro tra le clip principali: lì si tocca per scegliere la transizione.
+    public func junctions(in project: Project) -> [(id: Clip.ID, x: Double, hasTransition: Bool)] {
+        guard let t = project.tracks.firstIndex(where: \.isMagnetic) else { return [] }
+        return project.tracks[t].clips.dropFirst().map {
+            ($0.id, frame(of: $0, trackIndex: t, in: project).minX, $0.transitionIn != nil)
+        }
     }
 
     // MARK: Hit test
 
     public enum Hit: Hashable, Sendable {
-        case clip(Clip.ID), trimStart(Clip.ID), trimEnd(Clip.ID), empty
+        case clip(Clip.ID), trimStart(Clip.ID), trimEnd(Clip.ID), junction(Clip.ID), empty
     }
 
     /// Le maniglie esistono solo sulla clip selezionata e sporgono all'esterno,
@@ -63,6 +78,13 @@ public struct TimelineLayout: Hashable, Sendable {
                 let inner = min(handleWidth / 2, f.width / 4)
                 if point.x >= f.minX - handleWidth, point.x <= f.minX + inner { return .trimStart(selection) }
                 if point.x >= f.maxX - inner, point.x <= f.maxX + handleWidth { return .trimEnd(selection) }
+            }
+        }
+        if let main = project.tracks.firstIndex(where: \.isMagnetic) {
+            let y = rowY(trackIndex: main, in: project) + mainHeight / 2
+            if abs(point.y - y) <= 14,
+               let j = junctions(in: project).min(by: { abs($0.x - point.x) < abs($1.x - point.x) }), abs(j.x - point.x) <= 14 {
+                return .junction(j.id)
             }
         }
         for (t, track) in project.tracks.enumerated() {
@@ -81,6 +103,12 @@ public struct TimelineLayout: Hashable, Sendable {
         for clip in project.tracks.flatMap(\.clips) where !excluding.contains(clip.id) {
             targets.insert(clip.start)
             targets.insert(clip.span.end)
+            // Battiti della musica (solo a velocità normale, dove la conversione è diretta).
+            if let m = clip.media, clip.speed.isNormal, let beats = project.media[m.assetID]?.beats {
+                for beat in beats where m.sourceRange.contains(beat) {
+                    targets.insert(clip.start + beat - m.sourceRange.start)
+                }
+            }
         }
         return targets.sorted()
     }

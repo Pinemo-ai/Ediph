@@ -32,6 +32,10 @@ enum DemoProject {
         }
         try project.setTransition(.init(kind: .zoomBlur, duration: MediaTime(seconds: 1)),
                                   into: project.tracks[0].clips[1].id)
+        var title = Clip(content: .text(.init(string: "Ediph", style: TextStyle.presets[1].style)),
+                         start: MediaTime(seconds: 0.5), duration: MediaTime(seconds: 2))
+        title.transform.position = .init(Vec2(0, 0.2))
+        project.place(title, onKind: .text)
         try await store.save(project)
         return project
     }

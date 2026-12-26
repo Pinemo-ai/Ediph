@@ -90,6 +90,48 @@ public actor ProjectStore {
         }
     }
 
+    // MARK: Archivio
+
+    public struct Summary: Identifiable, Hashable, Sendable {
+        public var id: Project.ID
+        public var name: String
+        public var duration: MediaTime
+        public var modified: Date
+    }
+
+    /// Progetti dal più recente. Quelli illeggibili si saltano: uno rotto non blocca l'elenco.
+    public func list() -> [Summary] {
+        let fm = FileManager.default
+        let folders = (try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
+        return folders.compactMap { url -> Summary? in
+            guard let id = UUID(uuidString: url.lastPathComponent), let project = try? load(id) else { return nil }
+            let file = url.appendingPathComponent("project.json").path
+            let date = (try? fm.attributesOfItem(atPath: file))?[.modificationDate] as? Date
+            return .init(id: id, name: project.name, duration: project.duration, modified: date ?? .distantPast)
+        }.sorted { $0.modified > $1.modified }
+    }
+
+    public func delete(_ id: Project.ID) throws {
+        timers[id]?.cancel()
+        pending[id] = nil
+        try FileManager.default.removeItem(at: folder(id))
+    }
+
+    public func rename(_ id: Project.ID, to name: String) throws {
+        var project = try load(id)
+        project.name = name
+        try save(project)
+    }
+
+    public func duplicate(_ id: Project.ID) throws -> Project.ID {
+        var project = try load(id)
+        project.id = UUID()
+        project.name += " (copia)"
+        try FileManager.default.copyItem(at: folder(id), to: folder(project.id))
+        try save(project)
+        return project.id
+    }
+
     public func save(_ project: Project) throws {
         let fm = FileManager.default
         let dir = folder(project.id)

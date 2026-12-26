@@ -16,11 +16,22 @@ struct Unchecked<T>: @unchecked Sendable {
     let value: T
 }
 
-/// Livello pronto per la GPU.
+/// Un livello pronto per la GPU: contenuto, parametri e texture ausiliarie.
+struct LayerDraw {
+    enum Content {
+        case frame(CVPixelBuffer)           // video decodificato
+        case texture(any MTLTexture)        // testo, sticker, immagine
+    }
+    var content: Content
+    var uniforms: LayerUniforms
+    var cube: (any MTLTexture)?
+    var matte: CVPixelBuffer?
+}
+
 enum DrawCall {
-    case layer(CVPixelBuffer, LayerUniforms)
-    case transition(CVPixelBuffer, LayerUniforms, CVPixelBuffer, LayerUniforms, TransitionUniforms)
-    case adjustment(LayerUniforms)
+    case layer(LayerDraw)
+    case transition(LayerDraw, LayerDraw, TransitionUniforms)
+    case adjustment(LayerUniforms, cube: (any MTLTexture)?)
 }
 
 /// Disegna un fotogramma in una sola passata. Non sa nulla di AVFoundation: lo stesso
@@ -28,6 +39,7 @@ enum DrawCall {
 final class MetalRenderer: @unchecked Sendable {
     static let shared = Result { try MetalRenderer() }
 
+    let device: any MTLDevice
     private let queue: any MTLCommandQueue
     private let layerPipeline: any MTLRenderPipelineState
     private let transitionPipeline: any MTLRenderPipelineState
@@ -35,11 +47,15 @@ final class MetalRenderer: @unchecked Sendable {
     /// il livello di regolazione allora non ha effetto, ma tutto il resto funziona.
     private let adjustmentPipeline: (any MTLRenderPipelineState)?
     private let cache: CVMetalTextureCache
+    /// Texture neutre: Metal richiede che ogni texture dichiarata nello shader sia assegnata.
+    private let blank2D: any MTLTexture
+    private let blank3D: any MTLTexture
 
     private init() throws {
         guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else {
             throw RenderError.metalUnavailable
         }
+        self.device = device
         self.queue = queue
         let library = try device.makeDefaultLibrary(bundle: .module)
 
@@ -67,23 +83,73 @@ final class MetalRenderer: @unchecked Sendable {
         let status = CVMetalTextureCacheCreate(kCFAllocatorDefault, nil, device, nil, &cache)
         guard let cache else { throw RenderError.textureCreation(status) }
         self.cache = cache
+
+        guard let flat = Self.makeTexture2D(device, bgra: [UInt8](repeating: 255, count: 4), width: 1, height: 1),
+              let cube = Self.makeCube(device, rgb: [Float](repeating: 0, count: 24), size: 2) else {
+            throw RenderError.metalUnavailable
+        }
+        blank2D = flat
+        blank3D = cube
     }
+
+    // MARK: Creazione di texture
+
+    static func makeTexture2D(_ device: any MTLDevice, bgra: [UInt8], width: Int, height: Int) -> (any MTLTexture)? {
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false)
+        d.usage = .shaderRead
+        guard let texture = device.makeTexture(descriptor: d) else { return nil }
+        bgra.withUnsafeBytes {
+            texture.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0,
+                            withBytes: $0.baseAddress!, bytesPerRow: width * 4)
+        }
+        return texture
+    }
+
+    /// Cubo colore a 16 bit per canale: 8 bit darebbero gradini visibili nei cieli.
+    static func makeCube(_ device: any MTLDevice, rgb: [Float], size: Int) -> (any MTLTexture)? {
+        let d = MTLTextureDescriptor()
+        d.textureType = .type3D
+        d.pixelFormat = .rgba16Unorm
+        d.width = size
+        d.height = size
+        d.depth = size
+        d.usage = .shaderRead
+        guard rgb.count == size * size * size * 3, let texture = device.makeTexture(descriptor: d) else { return nil }
+        var data = [UInt16](repeating: .max, count: size * size * size * 4)
+        for i in 0..<(size * size * size) {
+            for k in 0..<3 { data[i * 4 + k] = UInt16(min(max(rgb[i * 3 + k], 0), 1) * 65_535) }
+        }
+        data.withUnsafeBytes {
+            texture.replace(region: MTLRegionMake3D(0, 0, 0, size, size, size), mipmapLevel: 0, slice: 0,
+                            withBytes: $0.baseAddress!, bytesPerRow: size * 8, bytesPerImage: size * size * 8)
+        }
+        return texture
+    }
+
+    // MARK: Disegno
 
     /// `completion` arriva su un thread di Metal, a GPU terminata.
     func render(_ calls: [DrawCall], into output: CVPixelBuffer,
                 completion: @escaping @Sendable ((any Error)?) -> Void) throws {
         // Le CVMetalTexture devono vivere finché la GPU non ha finito.
         var retained: [CVMetalTexture] = []
-        func texture(_ buffer: CVPixelBuffer) throws -> any MTLTexture {
+        func texture(_ buffer: CVPixelBuffer, _ format: MTLPixelFormat = .bgra8Unorm) throws -> any MTLTexture {
             var ref: CVMetalTexture?
             let status = CVMetalTextureCacheCreateTextureFromImage(
-                kCFAllocatorDefault, cache, buffer, nil, .bgra8Unorm,
+                kCFAllocatorDefault, cache, buffer, nil, format,
                 CVPixelBufferGetWidth(buffer), CVPixelBufferGetHeight(buffer), 0, &ref)
             guard let ref, let texture = CVMetalTextureGetTexture(ref) else {
                 throw RenderError.textureCreation(status)
             }
             retained.append(ref)
             return texture
+        }
+        func textures(_ layer: LayerDraw) throws -> (color: any MTLTexture, cube: any MTLTexture, matte: any MTLTexture) {
+            let color: any MTLTexture = switch layer.content {
+            case .frame(let buffer): try texture(buffer)
+            case .texture(let ready): ready
+            }
+            return (color, layer.cube ?? blank3D, try layer.matte.map { try texture($0, .r8Unorm) } ?? blank2D)
         }
 
         let pass = MTLRenderPassDescriptor()
@@ -96,9 +162,14 @@ final class MetalRenderer: @unchecked Sendable {
         // Tutte le texture prima di aprire l'encoder: se una manca, non resta nulla a metà.
         let prepared: [(DrawCall, [any MTLTexture])] = try calls.map { call in
             switch call {
-            case .layer(let b, _): (call, [try texture(b)])
-            case .transition(let a, _, let b, _, _): (call, [try texture(a), try texture(b)])
-            case .adjustment: (call, [])
+            case .layer(let layer):
+                let t = try textures(layer)
+                return (call, [t.color, t.cube, t.matte])
+            case .transition(let a, let b, _):
+                let x = try textures(a), y = try textures(b)
+                return (call, [x.color, y.color, x.cube, y.cube, x.matte, y.matte])
+            case .adjustment(_, let cube):
+                return (call, [blank2D, cube ?? blank3D])
             }
         }
         guard let commands = queue.makeCommandBuffer(),
@@ -114,15 +185,15 @@ final class MetalRenderer: @unchecked Sendable {
                 }
             }
             switch call {
-            case .layer(_, let u):
+            case .layer(let layer):
                 encoder.setRenderPipelineState(layerPipeline)
-                bind(u, 0)
-            case .transition(_, let a, _, let b, let t):
+                bind(layer.uniforms, 0)
+            case .transition(let a, let b, let t):
                 encoder.setRenderPipelineState(transitionPipeline)
-                bind(a, 0)
-                bind(b, 1)
+                bind(a.uniforms, 0)
+                bind(b.uniforms, 1)
                 bind(t, 2)
-            case .adjustment(let u):
+            case .adjustment(let u, _):
                 guard let adjustmentPipeline else { continue }
                 encoder.setRenderPipelineState(adjustmentPipeline)
                 bind(u, 0)

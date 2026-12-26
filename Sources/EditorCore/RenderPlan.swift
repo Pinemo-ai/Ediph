@@ -46,17 +46,20 @@ extension Project {
         }
     }
 
-    /// Firma di ciò che richiede di ricostruire la composizione. Se non cambia (es. si muove
-    /// uno slider del colore) basta sostituire le istruzioni, senza interrompere il player.
+    /// Firma di ciò che richiede di ricostruire la composizione. Se non cambia (si muove uno
+    /// slider, si scrive un testo) basta sostituire le istruzioni, senza interrompere il player.
     public var structureKey: Int {
         var h = Hasher()
-        h.combine(canvas)
-        h.combine(media)
+        h.combine(duration)
         for track in tracks {
             h.combine(track.isMuted)
+            h.combine(track.isHidden)
+            h.combine(track.kind)
             for c in track.clips {
-                h.combine(c.id); h.combine(c.content); h.combine(c.start)
-                h.combine(c.duration); h.combine(c.speed)
+                // Testi, sticker e immagini si disegnano: non passano dal decodificatore.
+                guard let m = c.media, let asset = media[m.assetID], asset.kind != .image else { continue }
+                h.combine(c.id); h.combine(m); h.combine(asset.relativePath)
+                h.combine(c.start); h.combine(c.duration); h.combine(c.speed)
             }
         }
         return h.finalize()
@@ -121,15 +124,15 @@ extension Clip {
 
     /// `fadeOut`: durata della transizione verso la clip successiva (dissolvenza incrociata).
     public func volumeRamps(fadeOut: MediaTime = .zero, step: Double = 0.05) -> [VolumeRamp] {
-        guard volume.isAnimated || transitionIn != nil || fadeOut > .zero else {
+        let fadeIn = max(self.fadeIn ?? .zero, transitionIn?.duration ?? .zero)
+        let fadeOut = max(self.fadeOut ?? .zero, fadeOut)
+        guard volume.isAnimated || fadeIn > .zero || fadeOut > .zero else {
             return [.init(span: span, from: volume.base, to: volume.base)]
         }
         let count = max(1, Int((duration.seconds / step).rounded(.up)))
         func level(_ local: MediaTime) -> Double {
             var v = volume.value(at: local)
-            if let d = transitionIn?.duration, d > .zero, local < d {
-                v *= Double(local.ticks) / Double(d.ticks)
-            }
+            if fadeIn > .zero, local < fadeIn { v *= Double(local.ticks) / Double(fadeIn.ticks) }
             let left = duration - local
             if fadeOut > .zero, left < fadeOut { v *= Double(left.ticks) / Double(fadeOut.ticks) }
             return max(0, v)
@@ -196,7 +199,62 @@ public struct ColorGrade: Hashable, Sendable {
     }
 }
 
+/// Spostamento aggiuntivo dovuto all'animazione d'ingresso o d'uscita.
+public struct LayerMotion: Hashable, Sendable {
+    public var offset = Vec2.zero
+    public var scale = 1.0
+    public var opacity = 1.0
+    public init() {}
+}
+
 extension Clip {
+    public func effect(_ kind: Effect.Kind) -> Effect? {
+        effects.first { $0.kind == kind && $0.isEnabled }
+    }
+
+    /// Valore di un parametro a un istante della timeline.
+    public func value(_ kind: Effect.Kind, _ key: String = "amount", default fallback: Double = 0,
+                      at time: MediaTime) -> Double {
+        effect(kind)?.parameters[key]?.value(at: time - start) ?? fallback
+    }
+
+    public mutating func editEffect(_ kind: Effect.Kind, _ change: (inout Effect) -> Void) {
+        if let i = effects.firstIndex(where: { $0.kind == kind }) {
+            change(&effects[i])
+        } else {
+            var effect = Effect(kind: kind)
+            change(&effect)
+            effects.append(effect)
+        }
+    }
+
+    public mutating func removeEffect(_ kind: Effect.Kind) { effects.removeAll { $0.kind == kind } }
+
+    /// Tutti gli istanti (relativi alla clip) in cui esiste almeno un keyframe visibile.
+    public var keyframeTimes: [MediaTime] {
+        var times = Set(opacity.keyframes.map(\.time) + volume.keyframes.map(\.time)
+            + transform.position.keyframes.map(\.time) + transform.scale.keyframes.map(\.time)
+            + transform.rotation.keyframes.map(\.time))
+        for effect in effects { for p in effect.parameters.values { times.formUnion(p.keyframes.map(\.time)) } }
+        return times.filter { $0 >= .zero && $0 <= duration }.sorted()
+    }
+
+    /// Il rombo dell'interfaccia: aggiunge o toglie un keyframe su posizione, scala, rotazione e opacità.
+    public mutating func toggleTransformKeyframe(at local: MediaTime, tolerance: MediaTime) {
+        let near = transform.scale.keyframes.first { abs(($0.time - local).ticks) <= tolerance.ticks }
+        if let time = near?.time {
+            transform.position.removeKeyframe(at: time)
+            transform.scale.removeKeyframe(at: time)
+            transform.rotation.removeKeyframe(at: time)
+            opacity.removeKeyframe(at: time)
+        } else {
+            transform.position.setKeyframe(transform.position.value(at: local), at: local)
+            transform.scale.setKeyframe(transform.scale.value(at: local), at: local)
+            transform.rotation.setKeyframe(transform.rotation.value(at: local), at: local)
+            opacity.setKeyframe(opacity.value(at: local), at: local)
+        }
+    }
+
     public func colorGrade(at time: MediaTime) -> ColorGrade {
         guard let e = effects.first(where: { $0.kind == .colorGrade && $0.isEnabled }) else { return .init() }
         return ColorGrade(e.parameters, at: time - start)
@@ -204,8 +262,10 @@ extension Clip {
 
     /// Porta le coordinate del canvas (0...1, y verso il basso) in quelle del file sorgente.
     /// Lo shader ragiona al contrario: per ogni pixel chiede "da dove leggo?".
-    public func canvasToSourceUV(at time: MediaTime, sourceSize: Vec2, preferred: Affine,
-                                 canvasSize: Vec2) -> Affine? {
+    ///
+    /// `native`: il contenuto è già disegnato a misura di canvas (testo) e non va adattato.
+    public func canvasToSourceUV(at time: MediaTime, sourceSize: Vec2, preferred: Affine, canvasSize: Vec2,
+                                 native: Bool = false, motion: LayerMotion = .init()) -> Affine? {
         let local = time - start
         // 1. Raddrizza il video (l'iPhone registra in orizzontale e allega una rotazione).
         let corners = [Vec2(0, 0), Vec2(sourceSize.x, 0), Vec2(0, sourceSize.y), sourceSize].map(preferred.apply)
@@ -213,8 +273,11 @@ extension Clip {
         let minY = corners.map(\.y).min()!, maxY = corners.map(\.y).max()!
         guard maxX > minX, maxY > minY else { return nil }
         // 2. Adatta al canvas, poi applica scala, rotazione e posizione dell'utente.
-        let fit = min(canvasSize.x / (maxX - minX), canvasSize.y / (maxY - minY)) * transform.scale.value(at: local)
-        let position = transform.position.value(at: local)
+        let base = native ? 1 : min(canvasSize.x / (maxX - minX), canvasSize.y / (maxY - minY))
+        let fit = base * transform.scale.value(at: local) * motion.scale
+        var position = transform.position.value(at: local)
+        position.x += motion.offset.x
+        position.y += motion.offset.y
         let forward = Affine.scale(sourceSize.x, sourceSize.y)          // UV -> pixel
             .then(preferred)
             .then(.translation(-(minX + maxX) / 2, -(minY + maxY) / 2)) // centro nell'origine

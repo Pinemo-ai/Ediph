@@ -300,6 +300,9 @@
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = Ediph;
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Registra la voce fuori campo per i tuoi montaggi.";
+				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Salva in Foto i video che esporti.";
+				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Trascrive l'audio dei tuoi video per creare i sottotitoli.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
@@ -477,6 +480,9 @@
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = Ediph;
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Registra la voce fuori campo per i tuoi montaggi.";
+				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Salva in Foto i video che esporti.";
+				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Trascrive l'audio dei tuoi video per creare i sottotitoli.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;

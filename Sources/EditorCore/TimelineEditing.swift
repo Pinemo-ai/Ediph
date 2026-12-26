@@ -110,6 +110,20 @@ extension Clip {
 
 // MARK: - Operazioni sul progetto
 
+extension Track.Kind {
+    /// Ordine di sovrapposizione, dal basso verso l'alto.
+    var rank: Int {
+        switch self {
+        case .main: 0
+        case .overlay: 1
+        case .adjustment: 2
+        case .sticker: 3
+        case .text: 4
+        case .audio: 5
+        }
+    }
+}
+
 extension Project {
     public func path(of id: Clip.ID) -> ClipPath? {
         for (t, track) in tracks.enumerated() {
@@ -159,8 +173,61 @@ extension Project {
             tracks[t].clips.append(clip)
             tracks[t].clips.sort { $0.start < $1.start }
         } else {
-            tracks.append(Track(kind: kind, clips: [clip]))
+            // I testi stanno sopra i video sovrapposti, l'audio in fondo all'elenco.
+            let index = tracks.firstIndex { $0.kind.rank > kind.rank } ?? tracks.count
+            tracks.insert(Track(kind: kind, clips: [clip]), at: index)
         }
+    }
+
+    /// Inserisce sulla traccia principale: dopo `previous` se indicata, altrimenti dopo la clip
+    /// sotto il cursore. Con il cursore all'inizio si aggiunge in coda.
+    public mutating func insertIntoMain(_ clip: Clip, at time: MediaTime, after previous: Clip.ID? = nil) {
+        guard let t = tracks.firstIndex(where: \.isMagnetic) else { return appendToMain(clip) }
+        let clips = tracks[t].clips
+        let index = clips.firstIndex { $0.id == previous }.map { $0 + 1 }
+            ?? (time == .zero ? clips.count : clips.filter { $0.start < time }.count)
+        tracks[t].clips.insert(clip, at: index)
+        normalize()
+    }
+
+    /// Copia la clip: subito dopo l'originale, o su una traccia libera.
+    @discardableResult
+    public mutating func duplicate(_ id: Clip.ID) throws -> Clip.ID {
+        let p = try editablePath(id)
+        var copy = tracks[p.track].clips[p.clip]
+        copy.id = UUID()
+        copy.linkID = nil
+        copy.transitionIn = nil
+        if tracks[p.track].isMagnetic {
+            tracks[p.track].clips.insert(copy, at: p.clip + 1)
+        } else {
+            copy.start = copy.span.end
+            place(copy, onKind: tracks[p.track].kind)
+        }
+        normalize()
+        return copy.id
+    }
+
+    /// Porta una clip dalla traccia principale a una sovrapposta (picture-in-picture), o viceversa.
+    public mutating func toggleOverlay(_ id: Clip.ID) throws {
+        let p = try editablePath(id)
+        var clip = tracks[p.track].clips[p.clip]
+        let kind = tracks[p.track].kind
+        guard clip.media != nil, kind == .main || kind == .overlay else { throw EditError.incompatibleTrack }
+        tracks[p.track].clips.remove(at: p.clip)
+        clip.transitionIn = nil
+        if kind == .main {
+            if !clip.transform.scale.isAnimated { clip.transform.scale.base *= 0.4 }
+            place(clip, onKind: .overlay)
+        } else {
+            if !clip.transform.scale.isAnimated { clip.transform.scale.base = 1 }
+            clip.transform.position = .init(.zero)
+            let main = tracks.firstIndex { $0.kind == .main } ?? 0
+            let index = tracks[main].clips.filter { $0.start + $0.duration.scaled(by: 0.5) <= clip.start }.count
+            tracks[main].clips.insert(clip, at: index)
+        }
+        tracks.removeAll { $0.clips.isEmpty && $0.kind != .main }
+        normalize()
     }
 
     // Taglio ------------------------------------------------------------------

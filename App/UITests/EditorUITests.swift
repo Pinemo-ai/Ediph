@@ -51,15 +51,15 @@ final class EditorUITests: XCTestCase {
         sleep(5)
         shot("schermata-1-apertura")
 
-        // La timeline occupa 260 punti sopra la barra degli strumenti, alta 64.
+        // Con testo e video la timeline è alta 24 + 116 + 8 punti e sta sopra la barra degli strumenti, alta 64.
         let bottom = split.frame.midY - 32, width = app.frame.width
         func point(_ x: CGFloat, _ yInTimeline: CGFloat) -> XCUICoordinate {
             app.coordinate(withNormalizedOffset: .zero)
-                .withOffset(CGVector(dx: x, dy: bottom - 260 + yInTimeline))
+                .withOffset(CGVector(dx: x, dy: bottom - 148 + yInTimeline))
         }
         /// Trascina piano e si ferma prima di staccare il dito: niente inerzia.
         func scrub(from a: CGFloat, to b: CGFloat) {
-            point(width * a, 160).press(forDuration: 0.05, thenDragTo: point(width * b, 160),
+            point(width * a, 60).press(forDuration: 0.05, thenDragTo: point(width * b, 60),
                                         withVelocity: .slow, thenHoldForDuration: 0.5)
             sleep(1)
         }
@@ -81,8 +81,8 @@ final class EditorUITests: XCTestCase {
         XCTAssertGreaterThan(position, 0.8, "lo scrubbing non muove il tempo")
         shot("schermata-3-scrubbing")
 
-        // Selezione: la clip principale è la prima riga, sotto il righello.
-        point(width * 0.5 - 30, 24 + 32).tap()
+        // Selezione: la clip principale è la seconda riga, sotto il testo.
+        point(width * 0.5 - 30, 24 + 46 + 32).tap()
         let color = app.buttons["Colore"]
         let selected = color.waitForExistence(timeout: 10)
         shot("schermata-4-selezione")
@@ -96,8 +96,7 @@ final class EditorUITests: XCTestCase {
             slider.adjust(toNormalizedSliderPosition: 0.8)
             sleep(2)
             shot("schermata-5-colore")
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 1)).withOffset(CGVector(dx: 0, dy: -255))
-                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.99)))
+            app.buttons["Fatto"].tap()
             XCTAssertTrue(wait { !slider.exists }, "il pannello colore non si chiude")
         }
 

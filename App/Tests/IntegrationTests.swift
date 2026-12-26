@@ -30,7 +30,7 @@ final class IntegrationTests: XCTestCase {
 
     /// Strutture identiche in Swift e in Metal: se differiscono, lo shader legge numeri sbagliati.
     func testShaderLayout() {
-        XCTAssertEqual(MemoryLayout<LayerUniforms>.stride, 128)
+        XCTAssertEqual(MemoryLayout<LayerUniforms>.stride, 192)
         XCTAssertEqual(MemoryLayout<TransitionUniforms>.stride, 32)
     }
 
@@ -76,11 +76,14 @@ final class IntegrationTests: XCTestCase {
     func testExport() async throws {
         let (project, store) = try await demo()
         var failure: (any Error)?
-        for (name, preset) in [("HEVC", AVAssetExportPresetHEVCHighestQuality), ("H.264", AVAssetExportPresetHighestQuality)] {
+        for (name, codec) in [("HEVC", ExportSettings.Codec.hevc), ("H.264", .h264)] {
             let url = Self.output.appendingPathComponent("export.mov")
             do {
-                try await ProjectExporter(mediaRoot: store.folder(project.id), preset: preset)
-                    .export(project, to: url) { _ in }
+                var settings = ExportSettings()
+                settings.resolution = .hd720
+                settings.codec = codec
+                try await ProjectExporter(mediaRoot: store.folder(project.id))
+                    .export(project, settings: settings, to: url) { _ in }
                 let asset = AVURLAsset(url: url)
                 let seconds = try await asset.load(.duration).seconds
                 XCTAssertEqual(seconds, project.duration.seconds, accuracy: 0.15)

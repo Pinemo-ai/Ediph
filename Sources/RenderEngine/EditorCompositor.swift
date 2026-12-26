@@ -2,6 +2,7 @@ import AVFoundation
 import CoreVideo
 import EditorCore
 import Foundation
+import Metal
 
 extension MediaTime {
     public var cmTime: CMTime { CMTime(value: ticks, timescale: Self.timescale) }
@@ -35,8 +36,13 @@ final class EditorInstruction: NSObject, AVVideoCompositionInstructionProtocol, 
     let segment: RenderSegment
     let sources: [Clip.ID: VideoSource]
     let canvasSize: Vec2
+    /// Cartella del progetto e file citati: servono per immagini e LUT.
+    let root: URL
+    let media: [UUID: MediaAsset]
 
-    init(segment: RenderSegment, sources: [Clip.ID: VideoSource], canvasSize: Vec2) {
+    init(segment: RenderSegment, sources: [Clip.ID: VideoSource], canvasSize: Vec2, root: URL, media: [UUID: MediaAsset]) {
+        self.root = root
+        self.media = media
         self.segment = segment
         self.canvasSize = canvasSize
         timeRange = segment.span.cmTimeRange
@@ -90,11 +96,12 @@ final class EditorCompositor: NSObject, AVVideoCompositing, @unchecked Sendable 
         }
         inFlight.wait()
         do {
-            let calls = try Self.drawCalls(instruction, at: MediaTime(request.compositionTime)) {
+            let renderer = try MetalRenderer.shared.get()
+            let calls = try Self.drawCalls(instruction, device: renderer.device, at: MediaTime(request.compositionTime)) {
                 request.sourceFrame(byTrackID: $0)
             }
             let frame = Unchecked(value: output)
-            try MetalRenderer.shared.get().render(calls, into: output) { [inFlight] error in
+            try renderer.render(calls, into: output) { [inFlight] error in
                 inFlight.signal()
                 if let error {
                     request.finish(with: error)
@@ -109,32 +116,77 @@ final class EditorCompositor: NSObject, AVVideoCompositing, @unchecked Sendable 
     }
 
     /// Traduce il segmento in chiamate di disegno, valutando i keyframe all'istante `time`.
-    static func drawCalls(_ instruction: EditorInstruction, at time: MediaTime,
+    static func drawCalls(_ instruction: EditorInstruction, device: any MTLDevice, at time: MediaTime,
                           frame: (CMPersistentTrackID) -> CVPixelBuffer?) throws -> [DrawCall] {
-        func layer(_ clip: Clip) throws -> (CVPixelBuffer, LayerUniforms)? {
-            // Testo e sticker arriveranno qui come texture generate; per ora si saltano.
-            guard let source = instruction.sources[clip.id] else { return nil }
-            guard let buffer = frame(source.trackID) else { throw RenderError.missingSourceFrame }
-            guard let matrix = clip.canvasToSourceUV(at: time, sourceSize: source.size, preferred: source.preferred,
-                                                     canvasSize: instruction.canvasSize) else { return nil }
-            let opacity = min(max(clip.opacity.value(at: time - clip.start), 0), 1)
-            return (buffer, LayerUniforms(matrix: matrix, grade: clip.colorGrade(at: time), opacity: opacity))
+        let resources = LayerResources.shared
+        let canvas = instruction.canvasSize
+
+        func cube(_ clip: Clip) -> (any MTLTexture)? {
+            clip.cubeRecipe.flatMap { resources.cube($0, root: instruction.root, device: device) }
         }
+
+        func layer(_ clip: Clip) throws -> LayerDraw? {
+            var preferred = Affine.identity, motion = LayerMotion(), native = false
+            let content: LayerDraw.Content, size: Vec2
+            var matte: CVPixelBuffer?
+
+            switch clip.content {
+            case .adjustment:
+                return nil
+            case .text, .sticker:
+                var state = clip.textState(at: time)
+                if case .sticker(let name) = clip.content {
+                    var style = TextStyle()
+                    style.size = 0.25
+                    style.hasShadow = false
+                    state = (TextFrame(string: name, visibleCharacters: name.count, highlightedWord: nil, style: style), .init())
+                }
+                guard let state, let picture = resources.text(state.frame, canvasWidth: canvas.x, device: device) else { return nil }
+                motion = state.motion
+                native = true
+                content = .texture(picture.texture)
+                size = picture.size
+            case .media(let reference):
+                if let source = instruction.sources[clip.id] {
+                    guard let buffer = frame(source.trackID) else { throw RenderError.missingSourceFrame }
+                    content = .frame(buffer)
+                    size = source.size
+                    preferred = source.preferred
+                    if clip.effect(.removeBackground) != nil { matte = resources.personMatte(buffer) }
+                } else {
+                    guard let asset = instruction.media[reference.assetID], asset.kind == .image,
+                          let picture = resources.image(at: instruction.root.appendingPathComponent(asset.relativePath),
+                                                        device: device) else { return nil }
+                    content = .texture(picture.texture)
+                    size = picture.size
+                }
+            }
+            guard let matrix = clip.canvasToSourceUV(at: time, sourceSize: size, preferred: preferred, canvasSize: canvas,
+                                                     native: native, motion: motion) else { return nil }
+            let opacity = min(max(clip.opacity.value(at: time - clip.start) * motion.opacity, 0), 1)
+            let colors = cube(clip)
+            return LayerDraw(
+                content: content,
+                uniforms: .init(clip: clip, at: time, matrix: matrix, opacity: opacity, aspect: size.x / max(size.y, 1),
+                                hasCube: colors != nil, hasMatte: matte != nil),
+                cube: colors, matte: matte)
+        }
+
         return try instruction.segment.items.compactMap { item in
             switch item {
             case .layer(let clip):
-                return try layer(clip).map { .layer($0.0, $0.1) }
+                return try layer(clip).map { .layer($0) }
             case .adjustment(let clip):
                 let opacity = min(max(clip.opacity.value(at: time - clip.start), 0), 1)
-                return .adjustment(.init(matrix: .identity, grade: clip.colorGrade(at: time), opacity: opacity))
+                let colors = cube(clip)
+                return .adjustment(.init(clip: clip, at: time, matrix: .identity, opacity: opacity, aspect: canvas.x / canvas.y,
+                                         hasCube: colors != nil, hasMatte: false), cube: colors)
             case .transition(let from, let to, let transition):
                 guard let a = try layer(from), let b = try layer(to) else {
-                    return try (layer(to) ?? layer(from)).map { .layer($0.0, $0.1) }
+                    return try (layer(to) ?? layer(from)).map { .layer($0) }
                 }
                 let progress = Double((time - to.start).ticks) / Double(transition.duration.ticks)
-                return .transition(a.0, a.1, b.0, b.1, .init(
-                    transition, progress: progress, time: time.seconds,
-                    aspect: instruction.canvasSize.x / instruction.canvasSize.y))
+                return .transition(a, b, .init(transition, progress: progress, time: time.seconds, aspect: canvas.x / canvas.y))
             }
         }
     }

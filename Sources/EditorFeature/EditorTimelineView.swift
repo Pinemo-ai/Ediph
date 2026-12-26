@@ -96,31 +96,52 @@ private struct TimelineContent: View {
                 // Solo le clip vicine allo schermo diventano viste.
                 ForEach(track.clips.filter { $0.span.overlaps(session.window) }) { clip in
                     let frame = layout.frame(of: clip, trackIndex: index, in: project)
-                    ClipView(clip: clip, kind: track.kind, title: title(clip, project),
+                    ClipView(session: session, clip: clip, kind: track.kind,
+                             width: frame.width, height: frame.height, originX: frame.minX,
                              isSelected: session.selection == clip.id)
                         .frame(width: max(frame.width - 1, 2), height: frame.height)
+                        .opacity(track.isHidden || (track.kind == .audio && track.isMuted) ? 0.4 : 1)
                         .offset(x: frame.minX, y: frame.minY)
                         .zIndex(session.selection == clip.id ? 1 : 0)
+                }
+            }
+            if let main = project.tracks.firstIndex(where: \.isMagnetic) {
+                let y = layout.rowY(trackIndex: main, in: project) + layout.mainHeight / 2
+                let shown = layout.x(session.window.start)...layout.x(session.window.end)
+                ForEach(layout.junctions(in: project).filter { shown.contains($0.x) }, id: \.id) { j in
+                    JunctionBadge(hasTransition: j.hasTransition, isSelected: session.junction == j.id)
+                        .offset(x: j.x - 11, y: y - 11)
+                        .zIndex(2)
                 }
             }
         }
         .allowsHitTesting(false)        // i tocchi li interpreta il coordinator
     }
+}
 
-    private func title(_ clip: Clip, _ project: Project) -> String {
-        switch clip.content {
-        case .media(let m): return project.media[m.assetID]?.name ?? "File mancante"
-        case .text(let t): return t.string
-        case .sticker(let name): return name
-        case .adjustment: return "Regolazione"
-        }
+private struct JunctionBadge: View {
+    let hasTransition: Bool
+    let isSelected: Bool
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 6)
+            .fill(isSelected ? Color.yellow : Color.white)
+            .frame(width: 22, height: 22)
+            .overlay {
+                Image(systemName: hasTransition ? "arrow.left.arrow.right" : "plus")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(Color.black)
+            }
     }
 }
 
 private struct ClipView: View {
+    let session: EditorSession
     let clip: Clip
     let kind: Track.Kind
-    let title: String
+    let width: Double
+    let height: Double
+    let originX: Double
     let isSelected: Bool
 
     private var color: Color {
@@ -134,20 +155,42 @@ private struct ClipView: View {
         }
     }
 
+    private var asset: MediaAsset? { clip.media.flatMap { session.project.media[$0.assetID] } }
+
+    private var title: String {
+        switch clip.content {
+        case .media: return asset?.name ?? "File mancante"
+        case .text(let t): return t.string
+        case .sticker(let name): return name
+        case .adjustment: return "Regolazione"
+        }
+    }
+
+    /// Parte della clip vicina allo schermo, in punti dal suo inizio. Miniature e forma d'onda
+    /// si disegnano solo lì: una clip molto ingrandita può essere larga migliaia di punti.
+    private var visible: ClosedRange<Double> {
+        let a = session.layout.x(session.window.start) - originX, b = session.layout.x(session.window.end) - originX
+        let low = min(max(a, 0), width)
+        return low...max(low, min(b, width))
+    }
+
     var body: some View {
-        // Qui andranno miniature e forma d'onda, generate in background e messe in cache.
         RoundedRectangle(cornerRadius: 6)
-            .fill(color.opacity(0.45))
-            .overlay(alignment: .leading) {
-                HStack(spacing: 4) {
-                    if clip.transitionIn != nil { Image(systemName: "square.on.square.intersection.dashed") }
-                    if !clip.speed.isNormal { Image(systemName: "speedometer") }
-                    Text(title).lineLimit(1)
+            .fill(color.opacity(0.5))
+            .overlay(alignment: .topLeading) {
+                if let asset, let url = session.url(of: clip) {
+                    if kind == .audio {
+                        WaveformView(session: session, clip: clip, url: url, visible: visible, height: height)
+                            .offset(x: visible.lowerBound)
+                    } else {
+                        ThumbnailStrip(session: session, clip: clip, url: url, isVideo: asset.kind == .video,
+                                       visible: visible, height: height)
+                    }
                 }
-                .font(.caption2)
-                .foregroundStyle(Color.white)
-                .padding(.horizontal, 8)
             }
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+            .overlay(alignment: .topLeading) { label }
+            .overlay(alignment: .bottomLeading) { keyframes }
             .overlay {
                 RoundedRectangle(cornerRadius: 6)
                     .strokeBorder(isSelected ? Color.yellow : Color.white.opacity(0.15), lineWidth: isSelected ? 2 : 1)
@@ -156,11 +199,132 @@ private struct ClipView: View {
             .overlay(alignment: .trailing) { if isSelected { handle.offset(x: 12) } }
     }
 
+    private var label: some View {
+        HStack(spacing: 4) {
+            if !clip.speed.isNormal {
+                Image(systemName: "speedometer")
+                Text(String(format: "%.1fx", clip.speed.average))
+            }
+            if clip.effect(.removeBackground) != nil { Image(systemName: "person.crop.rectangle") }
+            if clip.cubeRecipe != nil || clip.effect(.colorGrade) != nil { Image(systemName: "camera.filters") }
+            Text(title).lineLimit(1)
+        }
+        .font(.caption2)
+        .foregroundStyle(Color.white)
+        .padding(.horizontal, 5)
+        .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 4))
+        .padding(3)
+        .offset(x: visible.lowerBound)          // il nome resta leggibile anche a metà clip
+    }
+
+    private var keyframes: some View {
+        ZStack(alignment: .bottomLeading) {
+            ForEach(clip.keyframeTimes.filter { visible.contains(session.layout.x($0)) }, id: \.self) { time in
+                Image(systemName: "diamond.fill")
+                    .font(.system(size: 8))
+                    .foregroundStyle(Color.yellow)
+                    .offset(x: session.layout.x(time) - 5, y: -3)
+            }
+        }
+    }
+
     private var handle: some View {
         RoundedRectangle(cornerRadius: 4)
             .fill(Color.yellow)
             .frame(width: 12)
             .overlay { Capsule().fill(Color.black.opacity(0.6)).frame(width: 2, height: 16) }
+    }
+}
+
+private struct ThumbnailStrip: View {
+    let session: EditorSession
+    let clip: Clip
+    let url: URL
+    let isVideo: Bool
+    let visible: ClosedRange<Double>
+    let height: Double
+
+    var body: some View {
+        let tile = height * 0.7
+        let first = Int(visible.lowerBound / tile), last = max(first, Int(visible.upperBound / tile))
+        ZStack(alignment: .topLeading) {
+            ForEach(Array(first...last), id: \.self) { i in
+                ThumbnailTile(store: session.thumbnails, url: url, isVideo: isVideo,
+                              seconds: sourceSeconds(at: (Double(i) + 0.5) * tile), step: step(tile))
+                    .frame(width: tile, height: height)
+                    .clipped()
+                    .offset(x: Double(i) * tile)
+            }
+        }
+    }
+
+    private func sourceSeconds(at x: Double) -> Double {
+        let local = session.layout.time(atX: x).clamped(.zero, clip.duration)
+        return clip.sourceTime(atLocal: local)?.seconds ?? 0
+    }
+
+    /// Intervallo a potenze di due: ingrandendo poco alla volta le miniature già pronte restano valide.
+    private func step(_ tile: Double) -> Double {
+        let seconds = tile / session.layout.pointsPerSecond * clip.speed.average
+        return pow(2, log2(max(seconds, 0.125)).rounded(.down))
+    }
+}
+
+private struct ThumbnailTile: View {
+    let store: ThumbnailStore
+    let url: URL
+    let isVideo: Bool
+    let seconds: Double
+    let step: Double
+    @State private var image: CGImage?
+
+    private struct Request: Hashable { var url: URL; var bucket: Int; var step: Double }
+
+    var body: some View {
+        ZStack {
+            Color.white.opacity(0.05)
+            if let image {
+                Image(decorative: image, scale: 1).resizable().scaledToFill()
+            }
+        }
+        .task(id: Request(url: url, bucket: Int(seconds / step), step: step)) {
+            // Chi scorre veloce non chiede miniature che non vedrà.
+            try? await Task.sleep(for: .milliseconds(60))
+            guard !Task.isCancelled else { return }
+            if let new = await store.image(for: url, isVideo: isVideo, at: seconds, step: step), !Task.isCancelled { image = new }
+        }
+    }
+}
+
+private struct WaveformView: View {
+    let session: EditorSession
+    let clip: Clip
+    let url: URL
+    let visible: ClosedRange<Double>
+    let height: Double
+    @State private var levels: AudioLevels?
+
+    var body: some View {
+        let layout = session.layout
+        SwiftUI.Canvas { context, size in
+            guard let levels else { return }
+            let bar = 3.0
+            var path = Path()
+            var x = (visible.lowerBound / bar).rounded(.down) * bar
+            while x < visible.upperBound {
+                let a = clip.sourceTime(atLocal: layout.time(atX: max(x, 0)))?.seconds ?? 0
+                let b = clip.sourceTime(atLocal: layout.time(atX: x + bar).clamped(.zero, clip.duration))?.seconds ?? a
+                let gain = clip.volume.value(at: layout.time(atX: x))
+                // Radice quadrata: i passaggi piano restano visibili.
+                let level = min(1, Double(levels.peak(from: a, to: b).squareRoot()) * gain)
+                let h = max(1, level * (size.height - 6))
+                path.addRect(CGRect(x: x - visible.lowerBound, y: (size.height - h) / 2, width: bar - 1, height: h))
+                x += bar
+            }
+            context.fill(path, with: .color(.green))
+        }
+        .frame(width: max(visible.upperBound - visible.lowerBound, 1), height: height)
+        .task(id: url) { levels = await session.audio.levels(for: url) }
     }
 }
 
@@ -337,6 +501,14 @@ final class TimelineCoordinator: NSObject, UIScrollViewDelegate, UIGestureRecogn
 
     // MARK: Selezione, trim, spostamento
 
+    /// La pressione lunga su una giunzione afferra la clip che le sta sotto.
+    private func pressTarget(_ g: UIGestureRecognizer) -> Clip.ID? {
+        switch hit(g) {
+        case .clip(let id), .junction(let id): return id
+        default: return nil
+        }
+    }
+
     private func hit(_ g: UIGestureRecognizer) -> TimelineLayout.Hit {
         session.layout.hitTest(g.location(in: host?.view), in: session.project, selection: session.selection)
     }
@@ -345,6 +517,9 @@ final class TimelineCoordinator: NSObject, UIScrollViewDelegate, UIGestureRecogn
         switch hit(g) {
         case .clip(let id):
             session.select(session.selection == id ? nil : id)
+            selectionHaptic.selectionChanged()
+        case .junction(let id):
+            session.openTransition(id)
             selectionHaptic.selectionChanged()
         case .empty:
             session.select(nil)
@@ -356,7 +531,7 @@ final class TimelineCoordinator: NSObject, UIScrollViewDelegate, UIGestureRecogn
     @objc private func handleTrim(_ g: UIPanGestureRecognizer) { handleDrag(g) }
 
     @objc private func handlePress(_ g: UILongPressGestureRecognizer) {
-        if g.state == .began, case .clip(let id) = hit(g) {
+        if g.state == .began, let id = pressTarget(g) {
             session.select(id)
             impactHaptic.impactOccurred()
         }
@@ -399,7 +574,7 @@ final class TimelineCoordinator: NSObject, UIScrollViewDelegate, UIGestureRecogn
                 case .trimStart(let id): try project.trimStart(id, by: delta)
                 case .trimEnd(let id): try project.trimEnd(id, by: delta)
                 case .clip(let id): try project.move(id, to: d.clip.start + delta)
-                case .empty: break
+                case .junction, .empty: break
                 }
             }
         case .ended:
@@ -418,7 +593,7 @@ final class TimelineCoordinator: NSObject, UIScrollViewDelegate, UIGestureRecogn
     private static func clipID(_ hit: TimelineLayout.Hit) -> Clip.ID? {
         switch hit {
         case .clip(let id), .trimStart(let id), .trimEnd(let id): return id
-        case .empty: return nil
+        case .junction, .empty: return nil
         }
     }
 
@@ -440,8 +615,10 @@ final class TimelineCoordinator: NSObject, UIScrollViewDelegate, UIGestureRecogn
 
     func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
         if g === press {
-            if case .clip = hit(g) { return true }
-            return false
+            switch hit(g) {
+            case .clip, .junction: return pressTarget(g) != nil
+            default: return false
+            }
         }
         return true
     }

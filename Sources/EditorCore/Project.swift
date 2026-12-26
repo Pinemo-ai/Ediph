@@ -56,6 +56,8 @@ public struct MediaAsset: Identifiable, Hashable, Codable, Sendable {
     public var relativePath: String
     public var duration: MediaTime
     public var hasAudio: Bool
+    /// Battiti rilevati, nel tempo del file. Diventano punti di aggancio in timeline.
+    public var beats: [MediaTime]?
 
     public init(id: UUID = UUID(), kind: Kind, name: String, relativePath: String,
                 duration: MediaTime, hasAudio: Bool) {
@@ -109,6 +111,9 @@ public struct Clip: Identifiable, Hashable, Codable, Sendable {
     public var transitionIn: Transition?
     /// Clip con lo stesso valore si spostano insieme (video e audio separato).
     public var linkID: UUID?
+    // I campi aggiunti dopo la prima versione sono opzionali: i vecchi progetti si riaprono.
+    public var fadeIn: MediaTime?
+    public var fadeOut: MediaTime?
 
     public init(id: UUID = UUID(), content: ClipContent, start: MediaTime = .zero, duration: MediaTime,
                 speed: SpeedCurve = .normal, transform: ClipTransform = .init(),
@@ -165,7 +170,13 @@ public struct TextContent: Hashable, Codable, Sendable {
     public var string: String
     public var styleID: String
     public var words: [Word]
-    public init(string: String, styleID: String = "default", words: [Word] = []) {
+    public var style: TextStyle?
+    /// Creato dai sottotitoli automatici: serve a rigenerarli senza toccare gli altri testi.
+    public var isSubtitle: Bool?
+    public init(string: String, styleID: String = "default", words: [Word] = [],
+                style: TextStyle? = nil, isSubtitle: Bool? = nil) {
+        self.style = style
+        self.isSubtitle = isSubtitle
         self.string = string
         self.styleID = styleID
         self.words = words
@@ -195,12 +206,27 @@ public struct Effect: Identifiable, Hashable, Codable, Sendable {
         public var rawValue: String
         public init(rawValue: String) { self.rawValue = rawValue }
         public static let colorGrade = Kind(rawValue: "color.grade")
+        public static let hsl = Kind(rawValue: "color.hsl")
+        public static let curves = Kind(rawValue: "color.curves")
+        public static let lut = Kind(rawValue: "color.lut")
+        public static let blur = Kind(rawValue: "fx.blur")
+        public static let sharpen = Kind(rawValue: "fx.sharpen")
+        public static let vignette = Kind(rawValue: "fx.vignette")
+        public static let grain = Kind(rawValue: "fx.grain")
+        public static let rgbSplit = Kind(rawValue: "fx.rgbSplit")
+        public static let pixelate = Kind(rawValue: "fx.pixelate")
+        public static let mask = Kind(rawValue: "mask.shape")
+        public static let removeBackground = Kind(rawValue: "background.remove")
     }
 
     public var id: UUID
     public var kind: Kind
     public var isEnabled: Bool
     public var parameters: [String: Animatable<Double>]
+    /// File collegato (una LUT), relativo alla cartella del progetto.
+    public var resource: String?
+    /// Punti delle curve tonali, per canale.
+    public var curves: [String: [Vec2]]?
 
     public init(id: UUID = UUID(), kind: Kind, isEnabled: Bool = true,
                 parameters: [String: Animatable<Double>] = [:]) {
