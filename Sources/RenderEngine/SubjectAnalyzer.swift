@@ -142,8 +142,10 @@ extension CompositionBuilder {
         let t = source.transform, w = Double(source.width), h = Double(source.height)
         let forward = Affine.scale(w, h).then(Affine(a: Double(t.a), b: Double(t.b), c: Double(t.c), d: Double(t.d), tx: 0, ty: 0))
         let corners = [Vec2(0, 0), Vec2(1, 0), Vec2(0, 1), Vec2(1, 1)].map(forward.apply)
-        let low = Vec2(corners.map(\.x).min()!, corners.map(\.y).min()!), high = Vec2(corners.map(\.x).max()!, corners.map(\.y).max()!)
-        let upright = forward.then(.translation(-low.x, -low.y)).then(.scale(1 / max(high.x - low.x, 1), 1 / max(high.y - low.y, 1)))
+        let xs: [Double] = corners.map(\.x), ys: [Double] = corners.map(\.y)
+        let left: Double = xs.min() ?? 0, top: Double = ys.min() ?? 0
+        let width: Double = max((xs.max() ?? 1) - left, 1), height: Double = max((ys.max() ?? 1) - top, 1)
+        let upright = forward.then(Affine.translation(-left, -top)).then(Affine.scale(1 / width, 1 / height))
         return upright.inverse ?? .identity
     }
 

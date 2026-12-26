@@ -196,12 +196,13 @@ struct CurveEditor: View {
                 if active == nil { grab(drag.startLocation, in: size) }
                 guard let i = active, base.indices.contains(i) else { return }
                 var next = base
-                let y = min(max(base[i].y - drag.translation.height / size.height, 0), 1)
+                let moved = Vec2(Double(drag.translation.width / size.width), Double(drag.translation.height / size.height))
+                let y: Double = min(max(base[i].y - moved.y, 0), 1)
                 if fixedX || i == 0 || i == base.count - 1 {
                     next[i] = Vec2(base[i].x, y)         // gli estremi restano sui bordi
                 } else {
-                    let x = base[i].x + drag.translation.width / size.width
-                    next[i] = Vec2(min(max(x, base[i - 1].x + 0.02), base[i + 1].x - 0.02), y)
+                    let low: Double = base[i - 1].x + 0.02, high: Double = base[i + 1].x - 0.02
+                    next[i] = Vec2(min(max(base[i].x + moved.x, low), high), y)
                 }
                 onChange(next)
             }.onEnded { _ in
@@ -219,10 +220,16 @@ struct CurveEditor: View {
     }
 
     private func nearest(_ p: CGPoint, in size: CGSize) -> Int? {
-        points.indices.map { i -> (Int, Double) in
-            let dx = points[i].x * size.width - p.x, dy = (1 - points[i].y) * size.height - p.y
-            return (i, Double((dx * dx + dy * dy).squareRoot()))
-        }.filter { $0.1 < 28 }.min { $0.1 < $1.1 }?.0
+        let width = Double(size.width), height = Double(size.height)
+        var best: Int?
+        var bestDistance: Double = 28
+        for (i, point) in points.enumerated() {
+            let dx: Double = point.x * width - Double(p.x)
+            let dy: Double = (1 - point.y) * height - Double(p.y)
+            let distance: Double = (dx * dx + dy * dy).squareRoot()
+            if distance < bestDistance { best = i; bestDistance = distance }
+        }
+        return best
     }
 
     private func grab(_ p: CGPoint, in size: CGSize) {
@@ -230,11 +237,12 @@ struct CurveEditor: View {
         base = points
         if let i = nearest(p, in: size) { active = i; return }
         if fixedX {
-            active = points.indices.min { abs(points[$0].x - p.x / size.width) < abs(points[$1].x - p.x / size.width) }
+            let touch = Double(p.x / size.width)
+            active = points.indices.min { (points[$0].x - touch).magnitude < (points[$1].x - touch).magnitude }
             return
         }
         guard points.count < 12 else { return }
-        let x = min(max(p.x / size.width, 0.02), 0.98)
+        let x: Double = min(max(Double(p.x / size.width), 0.02), 0.98)
         let i = points.firstIndex { $0.x > x } ?? points.count - 1
         base.insert(Vec2(x, min(max(evaluate(x), 0), 1)), at: i)
         active = i

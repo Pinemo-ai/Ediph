@@ -120,8 +120,13 @@ final class LayerResources: @unchecked Sendable {
     private static func color(_ c: RGBA) -> UIColor { UIColor(red: c.r, green: c.g, blue: c.b, alpha: c.a) }
 
     private static func drawText(_ frame: TextFrame, canvasWidth: Double, device: any MTLDevice) -> Picture? {
-        let style = frame.style, size = max(4, style.size * canvasWidth)
-        let glow = style.glow ?? 0, depth = (style.depth ?? 0) * size
+        // Tutto in CGFloat e a passi brevi: mescolare Double e CGFloat nella stessa espressione
+        // può superare il tempo massimo concesso dal compilatore.
+        let style = frame.style
+        let size = CGFloat(max(4, style.size * canvasWidth))
+        let glow = CGFloat(style.glow ?? 0)
+        let depth: CGFloat = CGFloat(style.depth ?? 0) * size
+        let strokeWidth = CGFloat(style.strokeWidth)
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = switch style.alignment {
         case .left: .left
@@ -141,20 +146,21 @@ final class LayerResources: @unchecked Sendable {
         var cursor: NSRange?
         if style.animation == .cursor {
             let head = String(text.prefix(visible))
-            text = head + "|" + text.dropFirst(visible)
+            text = "\(head)|\(text.dropFirst(visible))"
             cursor = NSRange(location: (head as NSString).length, length: 1)
             visible += 1
         }
         let shown = (String(text.prefix(visible)) as NSString).length, total = (text as NSString).length
-        let hidden = shown < total ? NSRange(location: shown, length: total - shown) : nil
+        let hidden: NSRange? = shown < total ? NSRange(location: shown, length: total - shown) : nil
 
+        let letters = font(style, size: Double(size))
         /// Il testo con un riempimento e un contorno, e con lo stato di ogni lettera.
-        func layer(fill: UIColor, stroke: UIColor?, width: Double, highlights: Bool) -> NSAttributedString {
+        func layer(fill: UIColor, stroke: UIColor?, width: CGFloat, highlights: Bool) -> NSAttributedString {
             let string = NSMutableAttributedString(string: text, attributes: [
-                .font: font(style, size: size), .foregroundColor: fill, .paragraphStyle: paragraph,
+                .font: letters, .foregroundColor: fill, .paragraphStyle: paragraph,
             ])
             let all = NSRange(location: 0, length: total)
-            if let spacing = style.spacing { string.addAttribute(.kern, value: spacing * size, range: all) }
+            if let spacing = style.spacing { string.addAttribute(.kern, value: CGFloat(spacing) * size, range: all) }
             if let stroke {
                 string.addAttribute(.strokeColor, value: stroke, range: all)
                 string.addAttribute(.strokeWidth, value: width, range: all)
@@ -175,11 +181,16 @@ final class LayerResources: @unchecked Sendable {
                     let range = NSRange(location: position, length: (String(letter) as NSString).length)
                     position += range.length
                     if let wave = frame.wave {
-                        string.addAttribute(.baselineOffset, value: sin((wave * 2 * .pi) - Double(i) * 0.7) * size * 0.14, range: range)
+                        let angle: Double = wave * 2 * Double.pi - Double(i) * 0.7
+                        let lift: CGFloat = CGFloat(sin(angle)) * size * 0.14
+                        string.addAttribute(.baselineOffset, value: lift, range: range)
                     }
                     if let progress = frame.letterProgress {
-                        let here = min(max((progress - Double(i)) / 3, 0), 1), rest = 1 - here
-                        string.addAttribute(.baselineOffset, value: -size * 0.45 * rest * rest, range: range)
+                        let arrived: Double = (progress - Double(i)) / 3
+                        let here = CGFloat(min(max(arrived, 0), 1))
+                        let rest: CGFloat = 1 - here
+                        let drop: CGFloat = -size * 0.45 * rest * rest
+                        string.addAttribute(.baselineOffset, value: drop, range: range)
                         if here < 1 {
                             string.addAttribute(.foregroundColor, value: fill.withAlphaComponent(here), range: range)
                             if let stroke { string.addAttribute(.strokeColor, value: stroke.withAlphaComponent(here), range: range) }
@@ -188,7 +199,8 @@ final class LayerResources: @unchecked Sendable {
                 }
             }
             // I caratteri non ancora "battuti" restano nel testo, invisibili: la riga non si muove.
-            for range in [hidden, frame.showsCursor ? nil : cursor].compactMap({ $0 }) {
+            let invisible: [NSRange?] = [hidden, frame.showsCursor ? nil : cursor]
+            for case let range? in invisible {
                 string.addAttribute(.foregroundColor, value: UIColor.clear, range: range)
                 string.addAttribute(.strokeColor, value: UIColor.clear, range: range)
             }
@@ -196,60 +208,80 @@ final class LayerResources: @unchecked Sendable {
         }
 
         let isHollow = style.isHollow == true
-        let main = isHollow
-            ? layer(fill: .clear, stroke: color(style.strokeColor), width: max(style.strokeWidth, 0.02) * 100, highlights: false)
-            : layer(fill: color(style.color), stroke: nil, width: 0, highlights: true)
-        let outline = style.strokeWidth > 0 && !isHollow
-            ? layer(fill: color(style.strokeColor), stroke: color(style.strokeColor), width: -style.strokeWidth * 200, highlights: false) : nil
+        let strokeColor = color(style.strokeColor)
+        let main: NSAttributedString
+        if isHollow {
+            main = layer(fill: UIColor.clear, stroke: strokeColor, width: max(strokeWidth, 0.02) * 100, highlights: false)
+        } else {
+            main = layer(fill: color(style.color), stroke: nil, width: 0, highlights: true)
+        }
+        var outline: NSAttributedString?
+        if strokeWidth > 0, !isHollow {
+            outline = layer(fill: strokeColor, stroke: strokeColor, width: -strokeWidth * 200, highlights: false)
+        }
 
-        let limit = CGSize(width: canvasWidth * 0.88, height: .greatestFiniteMagnitude)
+        let limit = CGSize(width: CGFloat(canvasWidth) * 0.88, height: CGFloat.greatestFiniteMagnitude)
         let options: NSStringDrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]
         var bounds = main.boundingRect(with: limit, options: options, context: nil).size
         // L'indicatore della nota ha misure costanti: il testo cambia, il riquadro no.
         let showsPitch = frame.cents != nil || frame.curve != nil
-        let gaugeHeight = frame.cents != nil ? size * 0.55 : 0, curveHeight = frame.curve != nil ? size * 1.3 : 0
+        let gaugeHeight: CGFloat = frame.cents != nil ? size * 0.55 : 0
+        let curveHeight: CGFloat = frame.curve != nil ? size * 1.3 : 0
+        let pitchHeight: CGFloat = gaugeHeight + curveHeight
         if showsPitch { bounds.width = max(bounds.width, size * 3.4) }
-        let padding = size * (0.45 + 0.5 * glow) + depth
-        let box = CGSize(width: ceil(bounds.width + padding * 2), height: ceil(bounds.height + padding * 2 + gaugeHeight + curveHeight))
-        let textRect = CGRect(x: padding, y: padding, width: ceil(bounds.width), height: ceil(bounds.height))
+        let margin: CGFloat = 0.45 + 0.5 * glow
+        let padding: CGFloat = size * margin + depth
+        let textSize = CGSize(width: bounds.width.rounded(.up), height: bounds.height.rounded(.up))
+        let boxWidth: CGFloat = bounds.width + padding * 2
+        let boxHeight: CGFloat = bounds.height + padding * 2 + pitchHeight
+        let box = CGSize(width: boxWidth.rounded(.up), height: boxHeight.rounded(.up))
+        let textRect = CGRect(origin: CGPoint(x: padding, y: padding), size: textSize)
 
         return draw(size: box, density: 1.5, device: device) { context in
             UIGraphicsPushContext(context)
             defer { UIGraphicsPopContext() }
             if style.background.a > 0 {
                 color(style.background).setFill()
-                UIBezierPath(roundedRect: CGRect(origin: .zero, size: box).insetBy(dx: size * 0.1, dy: size * 0.15),
-                             cornerRadius: size * 0.25).fill()
+                let plate = CGRect(origin: .zero, size: box).insetBy(dx: size * 0.1, dy: size * 0.15)
+                UIBezierPath(roundedRect: plate, cornerRadius: size * 0.25).fill()
             }
             if let marker = style.marker {
                 // Una fascia per riga, larga quanto le parole visibili.
-                let part = NSAttributedString(attributedString: layer(fill: .black, stroke: nil, width: 0, highlights: false)
-                    .attributedSubstring(from: NSRange(location: 0, length: shown)))
-                let line = font(style, size: size).lineHeight
-                let used = part.boundingRect(with: limit, options: options, context: nil).size
+                let whole = layer(fill: UIColor.black, stroke: nil, width: 0, highlights: false)
+                let part = whole.attributedSubstring(from: NSRange(location: 0, length: shown))
+                let line: CGFloat = letters.lineHeight
+                let used: CGSize = part.boundingRect(with: limit, options: options, context: nil).size
+                let isSingle = used.height < line * 1.5
+                let rows = max(1, Int((used.height / line).rounded()))
                 color(marker).setFill()
-                for row in 0..<max(1, Int((used.height / line).rounded())) {
-                    let width = row == 0 && used.height < line * 1.5 ? used.width : textRect.width
-                    let x = style.alignment == .left ? textRect.minX : style.alignment == .right ? textRect.maxX - width : textRect.midX - width / 2
-                    UIBezierPath(roundedRect: CGRect(x: x - size * 0.15, y: textRect.minY + CGFloat(row) * line + line * 0.12,
-                                                     width: width + size * 0.3, height: line * 0.8), cornerRadius: size * 0.08).fill()
+                for row in 0..<rows {
+                    let width: CGFloat = row == 0 && isSingle ? used.width : textRect.width
+                    let x: CGFloat = switch style.alignment {
+                    case .left: textRect.minX
+                    case .center: textRect.midX - width / 2
+                    case .right: textRect.maxX - width
+                    }
+                    let y: CGFloat = textRect.minY + CGFloat(row) * line + line * 0.12
+                    let band = CGRect(x: x - size * 0.15, y: y, width: width + size * 0.3, height: line * 0.8)
+                    UIBezierPath(roundedRect: band, cornerRadius: size * 0.08).fill()
                 }
             }
             if depth > 0 {
                 // Rilievo: copie scure scalate di un pixel, dalla più lontana alla più vicina.
-                let c = style.strokeWidth > 0 ? style.strokeColor : style.color
-                let dark = UIColor(red: c.r * 0.35, green: c.g * 0.35, blue: c.b * 0.35, alpha: 1)
-                let shade = layer(fill: dark, stroke: outline == nil ? nil : dark, width: -style.strokeWidth * 200, highlights: false)
+                let c: RGBA = strokeWidth > 0 ? style.strokeColor : style.color
+                let dark = color(RGBA(c.r * 0.35, c.g * 0.35, c.b * 0.35))
+                let shade = layer(fill: dark, stroke: outline == nil ? nil : dark, width: -strokeWidth * 200, highlights: false)
                 let steps = min(24, max(2, Int(depth)))
                 for k in stride(from: steps, through: 1, by: -1) {
-                    let d = depth * CGFloat(k) / CGFloat(steps)
+                    let d: CGFloat = depth * CGFloat(k) / CGFloat(steps)
                     shade.draw(with: textRect.offsetBy(dx: d * 0.5, dy: d), options: options, context: nil)
                 }
             }
             if glow > 0 {
                 // Due passate di alone, larga e stretta, del colore del contorno.
-                for blur in [size * 0.6 * glow, size * 0.22 * glow] {
-                    context.setShadow(offset: .zero, blur: blur, color: color(style.strokeColor).cgColor)
+                let halos: [CGFloat] = [size * 0.6 * glow, size * 0.22 * glow]
+                for blur in halos {
+                    context.setShadow(offset: .zero, blur: blur, color: strokeColor.cgColor)
                     main.draw(with: textRect, options: options, context: nil)
                 }
                 context.setShadow(offset: .zero, blur: 0, color: nil)
@@ -266,7 +298,7 @@ final class LayerResources: @unchecked Sendable {
             }
             if let second = style.gradient, !isHollow, frame.highlightedWord == nil,
                let space = CGColorSpace(name: CGColorSpace.sRGB),
-               let gradient = CGGradient(colorsSpace: space, colors: [color(style.color).cgColor, color(second).cgColor] as CFArray, locations: [0.2, 0.85]) {
+               let gradient = Self.gradient(from: color(style.color), to: color(second), space: space) {
                 // Il testo fa da maschera alla sfumatura, in un livello a parte.
                 context.beginTransparencyLayer(auxiliaryInfo: nil)
                 main.draw(with: textRect, options: options, context: nil)
@@ -277,34 +309,52 @@ final class LayerResources: @unchecked Sendable {
             } else {
                 main.draw(with: textRect, options: options, context: nil)
             }
-            if showsPitch { drawPitch(frame, size: size, area: CGRect(x: padding, y: textRect.maxY, width: textRect.width, height: gaugeHeight + curveHeight),
-                                      gaugeHeight: gaugeHeight) }
+            if showsPitch {
+                let area = CGRect(x: padding, y: textRect.maxY, width: textRect.width, height: pitchHeight)
+                drawPitch(frame, size: size, area: area, gaugeHeight: gaugeHeight)
+            }
         }
+    }
+
+    private static func gradient(from first: UIColor, to second: UIColor, space: CGColorSpace) -> CGGradient? {
+        let colors: [CGColor] = [first.cgColor, second.cgColor]
+        let locations: [CGFloat] = [0.2, 0.85]
+        return CGGradient(colorsSpace: space, colors: colors as CFArray, locations: locations)
     }
 
     /// Verde: intonato. Giallo: quasi. Rosso: fuori.
     private static func tone(_ cents: Double) -> UIColor {
-        abs(cents) <= 12 ? UIColor(red: 0.25, green: 0.85, blue: 0.4, alpha: 1)
-            : abs(cents) <= 28 ? UIColor(red: 1, green: 0.8, blue: 0.15, alpha: 1) : UIColor(red: 1, green: 0.35, blue: 0.3, alpha: 1)
+        let distance: Double = cents.magnitude
+        if distance <= 12 { return UIColor(red: 0.25, green: 0.85, blue: 0.4, alpha: 1) }
+        if distance <= 28 { return UIColor(red: 1, green: 0.8, blue: 0.15, alpha: 1) }
+        return UIColor(red: 1, green: 0.35, blue: 0.3, alpha: 1)
     }
 
-    private static func drawPitch(_ frame: TextFrame, size: Double, area: CGRect, gaugeHeight: Double) {
+    /// Barretta con gli angoli tondi, dato il centro.
+    private static func bar(x: CGFloat, y: CGFloat, width: CGFloat, height: CGFloat, color: UIColor) {
+        let rect = CGRect(x: x - width / 2, y: y - height / 2, width: width, height: height)
+        color.setFill()
+        UIBezierPath(roundedRect: rect, cornerRadius: min(width, height) / 2).fill()
+    }
+
+    private static func drawPitch(_ frame: TextFrame, size: CGFloat, area: CGRect, gaugeHeight: CGFloat) {
         if let cents = frame.cents {
-            let y = area.minY + gaugeHeight * 0.5, thick = size * 0.09
-            UIColor(red: 1, green: 1, blue: 1, alpha: 0.35).setFill()
-            UIBezierPath(roundedRect: CGRect(x: area.minX, y: y - thick / 2, width: area.width, height: thick), cornerRadius: thick / 2).fill()
-            UIColor(red: 1, green: 1, blue: 1, alpha: 0.9).setFill()
-            UIBezierPath(roundedRect: CGRect(x: area.midX - thick * 0.2, y: y - thick * 1.6, width: thick * 0.4, height: thick * 3.2), cornerRadius: thick * 0.2).fill()
-            tone(cents).setFill()
-            let x = area.midX + CGFloat(cents / 50) * (area.width / 2 - thick)
-            UIBezierPath(roundedRect: CGRect(x: x - thick, y: y - thick * 1.3, width: thick * 2, height: thick * 2.6), cornerRadius: thick).fill()
+            let y: CGFloat = area.minY + gaugeHeight * 0.5
+            let thick: CGFloat = size * 0.09
+            let reach: CGFloat = area.width / 2 - thick
+            bar(x: area.midX, y: y, width: area.width, height: thick, color: UIColor.white.withAlphaComponent(0.35))
+            bar(x: area.midX, y: y, width: thick * 0.4, height: thick * 3.2, color: UIColor.white.withAlphaComponent(0.9))
+            bar(x: area.midX + CGFloat(cents / 50) * reach, y: y, width: thick * 2, height: thick * 2.6, color: tone(cents))
         }
         guard let curve = frame.curve, curve.count > 1 else { return }
-        let top = area.minY + gaugeHeight, height = area.height - gaugeHeight
+        let top: CGFloat = area.minY + gaugeHeight
+        let height: CGFloat = area.height - gaugeHeight
+        let step: CGFloat = area.width / CGFloat(curve.count - 1)
         func point(_ i: Int) -> CGPoint {
             // Finestra di dodici semitoni, centrata sulla nota corrente.
-            let level = CGFloat(min(max(curve[i], -6), 6)) / 12
-            return CGPoint(x: area.minX + area.width * CGFloat(i) / CGFloat(curve.count - 1), y: top + height * (0.5 - level * 0.9))
+            let semitones: Float = min(max(curve[i], -6), 6)
+            let level: CGFloat = 0.5 - CGFloat(semitones) / 12 * 0.9
+            return CGPoint(x: area.minX + step * CGFloat(i), y: top + height * level)
         }
         for i in 1..<curve.count where curve[i] > TextFrame.silence && curve[i - 1] > TextFrame.silence {
             let path = UIBezierPath()
@@ -312,7 +362,8 @@ final class LayerResources: @unchecked Sendable {
             path.addLine(to: point(i))
             path.lineWidth = size * 0.07
             path.lineCapStyle = .round
-            tone(Double(curve[i] - curve[i].rounded()) * 100).setStroke()
+            let offset: Float = curve[i] - curve[i].rounded()
+            tone(Double(offset) * 100).setStroke()
             path.stroke()
         }
     }
