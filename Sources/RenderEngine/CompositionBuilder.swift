@@ -31,14 +31,31 @@ public actor CompositionBuilder {
     private var cache: [URL: Opened] = [:]
     private let mediaRoot: URL
 
-    /// `mediaRoot`: cartella del progetto, a cui sono relativi i percorsi dei file.
-    public init(mediaRoot: URL) { self.mediaRoot = mediaRoot }
+    private let usesProxies: Bool
 
-    private func open(_ clip: Clip, in project: Project) async throws -> Opened {
-        guard let reference = clip.media, let media = project.media[reference.assetID] else {
-            throw BuildError.unknownMedia(clip.id)
+    /// `mediaRoot`: cartella del progetto, a cui sono relativi i percorsi dei file.
+    /// `usesProxies`: legge le copie leggere, se ci sono. Solo per l'anteprima.
+    public init(mediaRoot: URL, usesProxies: Bool = false) {
+        self.mediaRoot = mediaRoot
+        self.usesProxies = usesProxies
+    }
+
+    private func asset(of clip: Clip, in project: Project) throws -> MediaAsset {
+        guard let id = clip.media?.assetID, let asset = project.media[id] else { throw BuildError.unknownMedia(clip.id) }
+        return asset
+    }
+
+    /// Le copie generate possono mancare (spazio liberato, progetto copiato): l'originale basta sempre.
+    private func openVideo(_ clip: Clip, in project: Project) async throws -> (file: Opened, offset: MediaTime) {
+        let files = clip.videoFiles(in: try asset(of: clip, in: project), usesProxies: usesProxies)
+        for file in files.dropLast() where FileManager.default.fileExists(atPath: mediaRoot.appendingPathComponent(file.path).path) {
+            if let opened = try? await open(file.path), opened.video != nil { return (opened, file.offset) }
         }
-        let url = mediaRoot.appendingPathComponent(media.relativePath)
+        return (try await open(files[files.count - 1].path), .zero)
+    }
+
+    private func open(_ path: String) async throws -> Opened {
+        let url = mediaRoot.appendingPathComponent(path)
         if let hit = cache[url] { return hit }
         let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
         var opened = Opened(asset: asset)
@@ -71,13 +88,13 @@ public actor CompositionBuilder {
         var lanes: [Int: AVMutableCompositionTrack] = [:]
         for clip in videoClips.sorted(by: { $0.start < $1.start }) {
             try Task.checkCancellation()
-            let opened = try await open(clip, in: project)
+            let (opened, offset) = try await openVideo(clip, in: project)
             guard let source = opened.video, let lane = videoLanes[clip.id] else {
                 throw BuildError.missingTrack("video")
             }
             let track = try lanes[lane] ?? Self.addTrack(.video, to: composition)
             lanes[lane] = track
-            try Self.insert(clip, from: source, into: track)
+            try Self.insert(clip, from: source, offset: offset, into: track)
             sources[clip.id] = VideoSource(trackID: track.trackID, size: opened.size, preferred: opened.preferred)
         }
 
@@ -90,7 +107,7 @@ public actor CompositionBuilder {
         lanes.removeAll()
         for clip in audioClips.sorted(by: { $0.start < $1.start }) {
             try Task.checkCancellation()
-            guard let source = try await open(clip, in: project).audio, let lane = audioLanes[clip.id] else { continue }
+            guard let source = try await open(asset(of: clip, in: project).relativePath).audio, let lane = audioLanes[clip.id] else { continue }
             let track = try lanes[lane] ?? Self.addTrack(.audio, to: composition)
             lanes[lane] = track
             try Self.insert(clip, from: source, into: track)
@@ -125,11 +142,12 @@ public actor CompositionBuilder {
     }
 
     /// Le clip arrivano in ordine di tempo: `scaleTimeRange` tocca solo l'ultimo tratto inserito.
-    private static func insert(_ clip: Clip, from source: AVAssetTrack, into track: AVMutableCompositionTrack) throws {
+    private static func insert(_ clip: Clip, from source: AVAssetTrack, offset: MediaTime = .zero, into track: AVMutableCompositionTrack) throws {
         for part in clip.speedSegments() {
             let at = part.target.start.cmTime
             do {
-                try track.insertTimeRange(part.source.cmTimeRange, of: source, at: at)
+                let range = TimeSpan(start: part.source.start - offset, duration: part.source.duration)
+                try track.insertTimeRange(range.cmTimeRange, of: source, at: at)
             } catch {
                 throw BuildError.insertion("\(source.mediaType.rawValue), sorgente da \(part.source.start.seconds) s "
                     + "per \(part.source.duration.seconds) s, a \(part.target.start.seconds) s: \(error)")

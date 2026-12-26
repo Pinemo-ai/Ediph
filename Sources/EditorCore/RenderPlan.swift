@@ -58,7 +58,7 @@ extension Project {
             for c in track.clips {
                 // Testi, sticker e immagini si disegnano: non passano dal decodificatore.
                 guard let m = c.media, let asset = media[m.assetID], asset.kind != .image else { continue }
-                h.combine(c.id); h.combine(m); h.combine(asset.relativePath)
+                h.combine(c.id); h.combine(m); h.combine(asset.relativePath); h.combine(asset.proxyPath)
                 h.combine(c.start); h.combine(c.duration); h.combine(c.speed)
             }
         }

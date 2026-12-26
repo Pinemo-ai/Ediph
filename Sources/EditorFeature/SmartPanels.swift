@@ -102,3 +102,22 @@ struct BeatCutSection: View {
         }
     }
 }
+
+/// Rallentatore con fotogrammi generati, dentro il pannello Velocità.
+struct SmoothMotionSection: View {
+    let session: EditorSession
+    let clip: Clip
+
+    var body: some View {
+        let isSlow = clip.speed.points.contains { $0.speed < 1 }
+        VStack(alignment: .leading, spacing: 4) {
+            Toggle("Movimento fluido", isOn: Binding(get: { clip.media?.smooth != nil }, set: { session.setSmoothMotion($0) }))
+                .frame(minHeight: 44)
+                .disabled(!SlowMotion.isSupported || session.job != nil || (!isSlow && clip.media?.smooth == nil))
+            Text(SlowMotion.isSupported
+                ? "Genera i fotogrammi mancanti nei tratti rallentati. Se cambi la velocità va riattivato."
+                : "Questo iPhone non può generare fotogrammi: il rallentatore ripete quelli esistenti.")
+                .font(.caption2).foregroundStyle(Color.gray)
+        }
+    }
+}

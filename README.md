@@ -20,6 +20,8 @@ Editor video per iPhone. Progetto Xcode in `App/Ediph.xcodeproj`, librerie in `S
 - **Audio:** musica, voce fuori campo, dissolvenze, ducking, battiti con aggancio, montaggio a tempo,
   riduzione del rumore e cinque effetti vocali.
 - **Automatismi:** inquadratura che segue il soggetto, testi e sticker che inseguono ciò che hanno sotto.
+- **Rallentatore fluido:** fotogrammi generati nei tratti lenti, in un file a parte; tagli e audio non cambiano.
+- **Anteprima leggera:** copie ridotte dei video 4K durante il montaggio; l'export legge gli originali.
 - **Tracce:** silenzio, visibilità, blocco e ordine dei livelli.
 - **Testo:** stili, animazioni, sottotitoli automatici con parola evidenziata.
 - **Esportazione:** 720p, 1080p, 4K; 24, 30, 60 fps; HEVC e H.264; salvataggio in Foto.
@@ -36,7 +38,12 @@ Mac con Xcode 26 o successivo (Xcode 27 richiede macOS 26.6) e iPhone con iOS 26
 
 ## Prove su GitHub
 
-Partono **solo a mano**: scheda Actions > Compila e prova > Run workflow. I caricamenti non avviano nulla.
+Due workflow, **solo a mano** dalla scheda Actions (Run workflow). I caricamenti non avviano nulla.
+
+- **Solo compilazione:** per iPhone, senza simulatore. È il controllo più rapido.
+- **Compila e prova:** test nei simulatori iOS 26 e iOS 27.
+
+Il rallentatore fluido non esiste nel simulatore: si compila solo con il primo e si prova solo su un iPhone.
 
 ## Prove su Codemagic
 
@@ -55,4 +62,4 @@ Alternativa quando i Mac di GitHub sono occupati. `codemagic.yaml` definisce due
 
 ## Non ancora presenti
 
-HDR e Log, file proxy, slow motion con fotogrammi generati, libreria di effetti sonori, versione iPad.
+HDR e Log in anteprima ed export, libreria di effetti sonori, versione iPad.

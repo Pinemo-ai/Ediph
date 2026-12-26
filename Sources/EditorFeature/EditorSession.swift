@@ -69,6 +69,7 @@ public final class EditorSession {
         history = History(project)
         engine = PlaybackEngine(mediaRoot: store.folder(project.id))
         engine.update(project)
+        Task { await store.removeUnusedDerived(of: project) }
     }
 
     public var selectedClip: Clip? { selection.flatMap(project.clip) }
@@ -158,6 +159,8 @@ public final class EditorSession {
         case CubeLUT.ParseError.unsupported1D: "Le LUT 1D non sono supportate: serve un file .cube 3D"
         case SubjectAnalyzer.AnalysisError.nothingFound: "Nessun soggetto riconoscibile in questa clip"
         case SubjectAnalyzer.AnalysisError.lost: "Il soggetto si perde subito: sposta il livello sopra qualcosa di ben visibile e riprova"
+        case SlowMotion.SlowMotionError.unsupported: "Questo iPhone non può generare fotogrammi"
+        case SlowMotion.SlowMotionError.notNeeded: "La clip è già fluida a questa velocità"
         case VoiceProcessor.ProcessingError.noAudio: "Questa clip non ha audio"
         case VoiceProcessor.ProcessingError.unsupported: "Elaborazione non disponibile su questo iPhone"
         case is CubeLUT.ParseError: "Il file .cube non è valido"
@@ -321,6 +324,17 @@ public final class EditorSession {
 
     public func cancelJob() { jobTask?.cancel() }
 
+    /// Avanzamento nel banner del lavoro in corso. Arriva da altri thread, anche dopo la fine.
+    private func progress(_ title: String) -> @Sendable (Double) -> Void {
+        { [weak self] value in
+            let text = "\(title) \(Int(value * 100))%"
+            Task { @MainActor in
+                guard let self, let job = self.job, job.hasPrefix(title), job != text else { return }
+                self.job = text
+            }
+        }
+    }
+
     func run(_ title: String, _ work: @escaping @MainActor () async throws -> Void) {
         guard job == nil else { message = "Attendi la fine di: \(job ?? "")"; return }
         job = title
@@ -410,6 +424,66 @@ public final class EditorSession {
         perform { result = try $0.useProcessedAudio(asset, for: id) }
         // Se l'audio è stato separato dal video, la selezione passa alla clip audio.
         if let result { selection = result }
+    }
+
+    // MARK: Rallentatore fluido e copie leggere
+
+    public func setSmoothMotion(_ isOn: Bool) {
+        guard let clip = selectedClip, let url = url(of: clip) else { return }
+        guard isOn else {
+            editSmooth(clip.id, nil)
+            return
+        }
+        let rate = project.canvas.frameRate, path = ProjectStore.derivedPath()
+        let target = store.folder(project.id).appendingPathComponent(path)
+        engine.pause()
+        run("Fotogrammi intermedi") { [self] in
+            let span = try await SlowMotion().process(clip, url: url, rate: rate, to: target,
+                                                      progress: progress("Fotogrammi intermedi"))
+            guard project.clip(clip.id)?.speed == clip.speed else {
+                message = "La velocità è cambiata durante l'elaborazione: ripetila"
+                return
+            }
+            editSmooth(clip.id, .init(relativePath: path, span: span))
+        }
+    }
+
+    private func editSmooth(_ id: Clip.ID, _ smooth: SmoothVideo?) {
+        perform {
+            try $0.update(id) {
+                guard var m = $0.media else { return }
+                m.smooth = smooth
+                $0.content = .media(m)
+            }
+        }
+    }
+
+    public var usesProxies: Bool { project.media.values.contains { $0.proxyPath != nil } }
+
+    /// Crea le copie leggere dei video oltre il Full HD, o torna agli originali.
+    public func setProxies(_ isOn: Bool) {
+        guard isOn else {
+            perform { for id in $0.media.keys { $0.media[id]?.proxyPath = nil } }
+            return
+        }
+        let videos = project.media.values.filter { $0.kind == .video && $0.proxyPath == nil }.sorted { $0.name < $1.name }
+        let folder = store.folder(project.id)
+        run("Copie leggere") { [self] in
+            var made: [UUID: String] = [:]
+            for (i, video) in videos.enumerated() {
+                let url = folder.appendingPathComponent(video.relativePath)
+                guard await ProxyMaker().isUseful(for: url) else { continue }
+                let path = ProjectStore.derivedPath()
+                let report = progress("Copie leggere"), count = Double(videos.count)
+                try await ProxyMaker().make(from: url, to: folder.appendingPathComponent(path)) { report((Double(i) + $0) / count) }
+                made[video.id] = path
+            }
+            guard !made.isEmpty else {
+                message = usesProxies ? "Tutti i video 4K hanno già la copia leggera" : "Nessun video 4K: l'anteprima è già leggera"
+                return
+            }
+            perform { for (id, path) in made { $0.media[id]?.proxyPath = path } }
+        }
     }
 
     // MARK: Soggetto

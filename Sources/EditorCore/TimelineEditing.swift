@@ -368,6 +368,10 @@ extension Project {
         let p = try editablePath(id)
         var clip = tracks[p.track].clips[p.clip]
         guard let source = clip.media?.sourceRange.duration else { throw EditError.incompatibleTrack }
+        if clip.speed != curve, var m = clip.media {
+            m.smooth = nil          // i fotogrammi generati valgono solo per la velocità di partenza
+            clip.content = .media(m)
+        }
         clip.speed = curve
         clip.duration = max(source.scaled(by: 1 / curve.average), canvas.frameRate.frameDuration)
         tracks[p.track].clips[p.clip] = clip

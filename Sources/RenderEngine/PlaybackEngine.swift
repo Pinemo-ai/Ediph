@@ -30,7 +30,7 @@ public final class PlaybackEngine {
     @ObservationIgnored private var itemObserver: NSKeyValueObservation?
 
     public init(mediaRoot: URL) {
-        builder = CompositionBuilder(mediaRoot: mediaRoot)
+        builder = CompositionBuilder(mediaRoot: mediaRoot, usesProxies: true)
         player.actionAtItemEnd = .pause
         // 60 Hz: il playhead scorre fluido. Il motore vive quanto l'editor, che possiede il player.
         _ = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 60), queue: .main) { [weak self] time in

@@ -61,6 +61,8 @@ public struct MediaAsset: Identifiable, Hashable, Codable, Sendable {
     /// Per l'audio elaborato: file di partenza ed effetto, così si può cambiare o tornare indietro.
     public var originalID: UUID?
     public var voiceEffect: VoiceEffect?
+    /// Copia a bassa risoluzione, usata solo dall'anteprima. L'export legge sempre l'originale.
+    public var proxyPath: String?
 
     public init(id: UUID = UUID(), kind: Kind, name: String, relativePath: String,
                 duration: MediaTime, hasAudio: Bool) {
@@ -156,11 +158,25 @@ public enum ClipContent: Hashable, Codable, Sendable {
     case adjustment
 }
 
+/// Un tratto del video sorgente riscritto con fotogrammi intermedi. I tempi restano quelli del
+/// file originale: tagli e audio non cambiano, e basta toglierlo per tornare indietro.
+public struct SmoothVideo: Hashable, Codable, Sendable {
+    public var relativePath: String
+    /// Tratto coperto, nel tempo del file originale.
+    public var span: TimeSpan
+    public init(relativePath: String, span: TimeSpan) {
+        self.relativePath = relativePath
+        self.span = span
+    }
+}
+
 public struct MediaReference: Hashable, Codable, Sendable {
     public var assetID: UUID
     public var sourceRange: TimeSpan
     /// Vero quando l'audio è stato separato in una clip propria (taglio a J o a L).
     public var audioDetached: Bool
+    /// Versione con fotogrammi generati, per il rallentatore fluido.
+    public var smooth: SmoothVideo?
 
     public init(assetID: UUID, sourceRange: TimeSpan, audioDetached: Bool = false) {
         self.assetID = assetID

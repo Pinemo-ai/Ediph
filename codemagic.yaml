@@ -15,7 +15,7 @@ workflows:
           set -o pipefail
           cd App
           xcodebuild build -project Ediph.xcodeproj -scheme Ediph \
-            -destination 'generic/platform=iOS Simulator' CODE_SIGN_IDENTITY=- 2>&1 | tee ../compilazione.log \
+            -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO 2>&1 | tee ../compilazione.log \
             | grep -E 'error:|BUILD' || { grep -E 'error:' ../compilazione.log | sort -u; exit 1; }
     artifacts:
       - compilazione.log

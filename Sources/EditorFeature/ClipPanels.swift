@@ -194,6 +194,9 @@ struct SpeedPanel: View {
                     Text(String(format: "Durata %.1f s", clip.duration.seconds))
                 }
                 .font(.caption2).foregroundStyle(Color.gray)
+                if let id = clip.media?.assetID, session.project.media[id]?.kind == .video {
+                    SmoothMotionSection(session: session, clip: clip)
+                }
             }
         }
     }
@@ -345,6 +348,11 @@ struct FormatPanel: View {
                 session.setCanvas { $0.frameRate = rate }
             }
             Text("Posizioni e testi si adattano al nuovo formato senza spostarsi.")
+                .font(.caption2).foregroundStyle(Color.gray)
+            Toggle("Anteprima leggera", isOn: Binding(get: { session.usesProxies }, set: { session.setProxies($0) }))
+                .frame(minHeight: 44)
+                .disabled(session.job != nil)
+            Text("Usa copie ridotte dei video 4K mentre monti. L'esportazione parte sempre dagli originali.")
                 .font(.caption2).foregroundStyle(Color.gray)
         }
     }
