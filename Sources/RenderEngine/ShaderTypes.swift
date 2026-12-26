@@ -14,6 +14,14 @@ struct LayerUniforms {
     var fx2: SIMD4<Float>
     var mask: SIMD4<Float>
     var mask2: SIMD4<Float>
+    var fx3: SIMD4<Float>
+    var fx4: SIMD4<Float>
+    var fx5: SIMD4<Float>
+    var fx6: SIMD4<Float>
+    var key: SIMD4<Float>
+    var key2: SIMD4<Float>
+    var pick: SIMD4<Float>
+    var skin: SIMD4<Float>
 
     /// `aspect`: larghezza/altezza del sorgente, per effetti che devono restare rotondi.
     init(clip: Clip, at time: MediaTime, matrix m: Affine, opacity: Double, aspect: Double,
@@ -40,6 +48,18 @@ struct LayerUniforms {
         fx2 = .init(fxValue(.blur), fxValue(.sharpen), Float(aspect), shape)
         mask = .init(maskValue("x", 0.5), maskValue("y", 0.5), maskValue("w", 0.35), maskValue("h", 0.35))
         mask2 = .init(maskValue("feather", 0.1), maskValue("invert", 0), maskValue("rotation", 0), 0)
+        fx3 = .init(fxValue(.vhs), fxValue(.halftone), fxValue(.glow), fxValue(.lightLeak))
+        fx4 = .init(fxValue(.kaleidoscope), fxValue(.mirror), fxValue(.lens), fxValue(.wave))
+        fx5 = .init(fxValue(.neon), fxValue(.posterize), fxValue(.thermal), fxValue(.oldFilm))
+        fx6 = .init(fxValue(.zoom), fxValue(.shake), fxValue(.strobe), fxValue(.miniature))
+        func other(_ kind: Effect.Kind, _ key: String, _ fallback: Double) -> Float {
+            clip.effect(kind) == nil ? 0 : Float(clip.value(kind, key, default: fallback, at: time))
+        }
+        key = .init(other(.chromaKey, "r", 0), other(.chromaKey, "g", 0.8), other(.chromaKey, "b", 0.2), other(.chromaKey, "tolerance", 0.35))
+        key2 = .init(other(.chromaKey, "soft", 0.15), other(.chromaKey, "spill", 0.8), fxValue(.crt), fxValue(.duotone))
+        pick = .init(other(.oneColor, "hue", 0), other(.oneColor, "width", 0.06), other(.oneColor, "amount", 1), fxValue(.water))
+        let blend = clip.blend.flatMap { BlendMode.allCases.firstIndex(of: $0) } ?? 0
+        skin = .init(other(.retouch, "smooth", 0.5), other(.retouch, "light", 0.2), other(.retouch, "warmth", 0), Float(blend))
     }
 }
 
@@ -49,12 +69,7 @@ struct TransitionUniforms {
 
     init(_ transition: Transition, progress: Double, time: Double, aspect: Double) {
         params = .init(Float(progress), Float(time), Float(aspect), 0)
-        let index: UInt32 = switch transition.kind {
-        case .dissolve: 0
-        case .zoomBlur: 1
-        case .glitch: 2
-        case .slide: 3
-        }
+        let index = UInt32(Transition.Kind.allCases.firstIndex(of: transition.kind) ?? 0)
         kind = .init(index, 0, 0, 0)
     }
 }

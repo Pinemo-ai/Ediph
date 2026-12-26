@@ -15,7 +15,8 @@ struct TextPanel: View {
     private var style: TextStyle { text?.style ?? TextStyle() }
 
     var body: some View {
-        PanelFrame(session: session, title: "Testo") {
+        PanelFrame(session: session, title: text?.pitch == nil ? "Testo" : "Nota cantata") {
+            if let overlay = text?.pitch { PitchOptions(session: session, overlay: overlay) } else {
             TextField("Scrivi qui", text: Binding(get: { text?.string ?? "" }, set: { new in
                 session.dragClip { clip, _ in
                     guard case .text(var text) = clip.content else { return }
@@ -32,6 +33,7 @@ struct TextPanel: View {
                 if isEditing { session.beginInteraction() } else { session.endInteraction() }
             }
             .onDisappear { if isEditing { session.endInteraction() } }
+            }
 
             ChoiceRow(options: TextStyle.presets.map { ($0.name, $0.style) }, selection: style) { apply($0) }
             ParameterSlider(session: session, title: "Dimensione", value: style.size, range: 0.03...0.3, fallback: 0.08) { size in
@@ -43,6 +45,16 @@ struct TextPanel: View {
                     session.dragClip { clip, _ in Self.edit(&clip) { $0.strokeWidth = w } }
                 }
             }
+            labeled("Aspetto") {
+                Toggle("Solo contorno", isOn: Binding(get: { style.isHollow == true }, set: { on in change { $0.isHollow = on ? true : nil } }))
+                    .font(.footnote).frame(minHeight: 44)
+                look("Alone", style.glow, 0...1) { $0.glow = $1 }
+                look("Rilievo", style.depth, 0...0.3) { $0.depth = $1 }
+                look("Spaziatura", style.spacing, 0...0.6) { $0.spacing = $1 }
+            }
+            labeled("Colore del contorno e dell'alone") { SwatchRow(selection: style.strokeColor) { c in change { $0.strokeColor = c } } }
+            labeled("Sfumatura verso") { SwatchRow(selection: style.gradient ?? .clear, includesClear: true) { c in change { $0.gradient = c.a > 0 ? c : nil } } }
+            labeled("Evidenziatore") { SwatchRow(selection: style.marker ?? .clear, includesClear: true) { c in change { $0.marker = c.a > 0 ? c : nil } } }
             labeled("Sfondo") { SwatchRow(selection: style.background, includesClear: true) { c in change { $0.background = c } } }
             labeled("Parola pronunciata") { SwatchRow(selection: style.highlight, includesClear: true) { c in change { $0.highlight = c } } }
             labeled("Carattere") {
@@ -54,9 +66,22 @@ struct TextPanel: View {
                           selection: style.alignment) { a in change { $0.alignment = a } }
             }
             labeled("Animazione") {
-                ChoiceRow(options: [("Nessuna", .none), ("Dissolvenza", .fade), ("Rimbalzo", .pop), ("Dal basso", .slideUp), ("Macchina da scrivere", .typewriter)],
+                ChoiceRow(options: [("Nessuna", .none), ("Dissolvenza", .fade), ("Rimbalzo", .pop), ("Zoom", .zoom), ("Caduta", .drop), ("Giro", .spin),
+                                    ("Dal basso", .slideUp), ("Dall'alto", .slideDown), ("Da destra", .slideLeft), ("Da sinistra", .slideRight)],
                           selection: style.animation) { a in change { $0.animation = a } }
             }
+            labeled("Scrittura") {
+                ChoiceRow(options: [("Macchina da scrivere", .typewriter), ("Con cursore", .cursor), ("Parola per parola", .words),
+                                    ("Lettera per lettera", .letters), ("Decodifica", .decode)],
+                          selection: style.animation) { a in change { $0.animation = a } }
+            }
+            labeled("Movimento continuo") {
+                ChoiceRow(options: [("Onda", .wave), ("Battito", .pulse), ("Tremito", .shake), ("Insegna al neon", .flicker)],
+                          selection: style.animation) { a in change { $0.animation = a } }
+            }
+            if text?.pitch == nil { SpeakSection(session: session) }
+            Button("Metti il testo dietro la persona", systemImage: "person.and.background.dotted") { session.placeTextBehindPerson() }
+                .font(.footnote).frame(minHeight: 44)
             if text?.isSubtitle == true {
                 Button("Applica a tutti i sottotitoli") {
                     let style = style
@@ -75,6 +100,12 @@ struct TextPanel: View {
     }
 
     private func apply(_ new: TextStyle) { change { $0 = new } }
+
+    private func look(_ title: String, _ value: Double?, _ range: ClosedRange<Double>, _ write: @escaping (inout TextStyle, Double?) -> Void) -> some View {
+        ParameterSlider(session: session, title: title, value: value ?? 0, range: range, fallback: 0) { new in
+            session.dragClip { clip, _ in Self.edit(&clip) { write(&$0, new > 0.005 ? new : nil) } }
+        }
+    }
 
     private func change(_ edit: @escaping (inout TextStyle) -> Void) {
         session.editClip { Self.edit(&$0, edit) }
@@ -130,10 +161,12 @@ struct AudioPanel: View {
                     session.dragClip { clip, _ in clip.fadeOut = v > 0.02 ? .init(seconds: v) : nil }
                 }
                 action("Abbassa sotto la voce", "waveform.badge.minus") { session.duckUnderVoice() }
+                if session.project.path(of: clip.id).map({ session.project.tracks[$0.track].isMagnetic }) ?? false { PauseSection(session: session) }
                 action("Trova i battiti", "metronome") { session.detectBeats() }
                 if let id = clip.media?.assetID, let beats = session.project.media[id]?.beats {
                     BeatCutSection(session: session, music: clip.id, count: beats.count)
                 }
+                SyncSection(session: session, isAudioTrack: session.project.path(of: clip.id).map { session.project.tracks[$0.track].kind == .audio } ?? false)
                 VoiceSection(session: session)
                 if clip.media?.audioDetached == false, session.project.path(of: clip.id).map({ session.project.tracks[$0.track].kind != .audio }) ?? false {
                     action("Separa l'audio", "scissors") { session.detachAudio() }
@@ -197,6 +230,7 @@ struct SpeedPanel: View {
                 if let id = clip.media?.assetID, session.project.media[id]?.kind == .video {
                     SmoothMotionSection(session: session, clip: clip)
                 }
+                ShortSpeedSection(session: session)
             }
         }
     }
@@ -220,29 +254,55 @@ struct SpeedPanel: View {
 
 struct EffectsPanel: View {
     let session: EditorSession
-    private static let list: [(title: String, kind: Effect.Kind)] = [
-        ("Sfocatura", .blur), ("Nitidezza", .sharpen), ("Vignettatura", .vignette),
-        ("Grana", .grain), ("Separa RGB", .rgbSplit), ("Pixel", .pixelate),
-    ]
+    @State private var group = EffectInfo.Group.look
 
     var body: some View {
         PanelFrame(session: session, title: "Effetti", onReset: {
-            session.editClip { clip in Self.list.forEach { clip.removeEffect($0.kind) } }
+            session.editClip { clip in
+                EffectInfo.all.forEach { clip.removeEffect($0.kind) }
+                clip.removeEffect(.oneColor)
+            }
         }) {
             if let clip = session.selectedClip {
+                let usable = EffectInfo.all.filter { clip.content != .adjustment || $0.worksOnAdjustment }
                 ParameterSlider(session: session, title: "Opacità", value: clip.opacity.value(at: session.localTime),
                                 range: 0...1, fallback: 1) { v in session.dragClip { $0.opacity.set(v, at: $1) } }
-                ForEach(available(clip), id: \.kind) { item in
+                ChoiceRow(options: EffectInfo.Group.allCases.filter { g in usable.contains { $0.group == g } }.map { g in
+                    // Un punto segnala i gruppi con effetti accesi.
+                    (g.rawValue + (usable.contains { $0.group == g && clip.effect($0.kind) != nil } ? " •" : ""), g)
+                }, selection: group) { group = $0 }
+                ForEach(usable.filter { $0.group == group }, id: \.kind) { item in
                     ParameterSlider(session: session, title: item.title, value: session.parameter(item.kind, "amount", default: 0),
                                     range: 0...1, fallback: 0) { session.setParameter(item.kind, "amount", $0) }
                 }
+                if group == .look { oneColor(clip) }
+                if clip.content != .adjustment, session.project.path(of: clip.id).map({ !session.project.tracks[$0.track].isMagnetic }) ?? false {
+                    Text("Fusione con ciò che sta sotto").font(.caption2).foregroundStyle(Color.gray)
+                    ChoiceRow(options: BlendMode.allCases.map { ($0.title, $0) }, selection: clip.blend ?? .normal) { mode in
+                        session.editClip { $0.blend = mode == .normal ? nil : mode }
+                    }
+                }
+                PulseSection(session: session, effects: usable.filter { $0.kind != .blur && $0.kind != .sharpen })
             }
         }
     }
 
-    /// Un livello di regolazione rilegge un pixel per volta: gli effetti che guardano i pixel vicini non si applicano.
-    private func available(_ clip: Clip) -> [(title: String, kind: Effect.Kind)] {
-        clip.content == .adjustment ? Self.list.filter { $0.kind == .vignette || $0.kind == .grain } : Self.list
+    /// Resta un solo colore, tutto il resto in bianco e nero.
+    @ViewBuilder private func oneColor(_ clip: Clip) -> some View {
+        Toggle("Un colore solo", isOn: Binding(get: { session.selectedClip?.effect(.oneColor) != nil }, set: { on in
+            session.editClip { clip in
+                if on { clip.editEffect(.oneColor) { $0.parameters = ["hue": .init(0), "width": .init(0.06), "amount": .init(1)] } }
+                else { clip.removeEffect(.oneColor) }
+            }
+        }))
+        .font(.footnote)
+        .frame(minHeight: 44)
+        if clip.effect(.oneColor) != nil {
+            ParameterSlider(session: session, title: "Tinta", value: session.parameter(.oneColor, "hue", default: 0), range: 0...1, fallback: 0,
+                            format: { "\(Int($0 * 360))°" }) { session.setParameter(.oneColor, "hue", $0) }
+            ParameterSlider(session: session, title: "Ampiezza", value: session.parameter(.oneColor, "width", default: 0.06),
+                            range: 0.01...0.25, fallback: 0.06) { session.setParameter(.oneColor, "width", $0) }
+        }
     }
 }
 
@@ -255,7 +315,7 @@ struct MaskPanel: View {
 
     var body: some View {
         PanelFrame(session: session, title: "Maschera", onReset: {
-            session.editClip { $0.removeEffect(.mask); $0.removeEffect(.removeBackground) }
+            session.editClip { $0.removeEffect(.mask); $0.removeEffect(.removeBackground); $0.removeEffect(.chromaKey) }
         }) {
             Toggle("Rimuovi lo sfondo (persone)", isOn: Binding(
                 get: { session.selectedClip?.effect(.removeBackground) != nil },
@@ -267,6 +327,7 @@ struct MaskPanel: View {
             .font(.footnote)
             .frame(minHeight: 44)
             .disabled(!isVideo)
+            chromaKey
             ChoiceRow(options: [("Nessuna", 0.0), ("Rettangolo", 1.0), ("Ellisse", 2.0)], selection: shape) { new in
                 session.editClip { clip in
                     if new == 0 { clip.removeEffect(.mask) } else { clip.editEffect(.mask) { $0.parameters["shape"] = .init(new) } }
@@ -288,6 +349,44 @@ struct MaskPanel: View {
         }
     }
 
+    /// Telo verde o blu: rende trasparente un colore.
+    @ViewBuilder private var chromaKey: some View {
+        let isOn = session.selectedClip?.effect(.chromaKey) != nil
+        Toggle("Telo verde (rendi trasparente un colore)", isOn: Binding(get: { isOn }, set: { on in
+            session.editClip { clip in if on { Self.setKey(&clip, RGBA(0.1, 0.75, 0.25)) } else { clip.removeEffect(.chromaKey) } }
+        }))
+        .font(.footnote)
+        .frame(minHeight: 44)
+        if isOn {
+            let color = RGBA(session.parameter(.chromaKey, "r", default: 0.1), session.parameter(.chromaKey, "g", default: 0.75),
+                             session.parameter(.chromaKey, "b", default: 0.25))
+            HStack {
+                ColorPicker("Colore del telo", selection: Binding(get: { Color(red: color.r, green: color.g, blue: color.b) }, set: { new in
+                    let c = new.resolve(in: EnvironmentValues())
+                    session.editClip { Self.setKey(&$0, RGBA(Double(c.red), Double(c.green), Double(c.blue))) }
+                }), supportsOpacity: false)
+                .font(.footnote)
+            }
+            .frame(minHeight: 44)
+            key("Tolleranza", "tolerance", 0.05...1.2, 0.35)
+            key("Morbidezza", "soft", 0...1, 0.15)
+            key("Riflesso", "spill", 0...1, 0.8)
+        }
+    }
+
+    private static func setKey(_ clip: inout Clip, _ color: RGBA) {
+        clip.editEffect(.chromaKey) {
+            $0.parameters["r"] = .init(color.r)
+            $0.parameters["g"] = .init(color.g)
+            $0.parameters["b"] = .init(color.b)
+        }
+    }
+
+    private func key(_ title: String, _ name: String, _ range: ClosedRange<Double>, _ fallback: Double) -> some View {
+        ParameterSlider(session: session, title: title, value: session.parameter(.chromaKey, name, default: fallback),
+                        range: range, fallback: fallback) { session.setParameter(.chromaKey, name, $0) }
+    }
+
     private var isVideo: Bool {
         guard let id = session.selectedClip?.media?.assetID else { return false }
         return session.project.media[id]?.kind == .video
@@ -303,17 +402,19 @@ struct MaskPanel: View {
 
 struct TransitionPanel: View {
     let session: EditorSession
-    private static let kinds: [(title: String, value: EditorCore.Transition.Kind)] = [
-        ("Dissolvenza", .dissolve), ("Zoom", .zoomBlur), ("Glitch", .glitch), ("Scorrimento", .slide),
-    ]
-
     var body: some View {
         PanelFrame(session: session, title: "Transizione") {
             if let id = session.junction {
                 let current = session.project.clip(id)?.transitionIn
-                ChoiceRow(options: [("Nessuna", nil)] + Self.kinds.map { ($0.title, Optional($0.value)) },
-                          selection: .some(current?.kind)) { kind in
-                    session.setTransition(kind, seconds: current?.duration.seconds ?? 0.6, into: id)
+                Button("Nessuna transizione") { session.setTransition(nil, seconds: 0, into: id) }
+                    .font(.footnote).frame(minHeight: 44).disabled(current == nil)
+                ForEach(EditorCore.Transition.Kind.groups, id: \.title) { group in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(group.title).font(.caption2).foregroundStyle(Color.gray)
+                        ChoiceRow(options: group.items.map { ($0.title, $0.kind) }, selection: current?.kind) { kind in
+                            session.setTransition(kind, seconds: current?.duration.seconds ?? 0.6, into: id)
+                        }
+                    }
                 }
                 if let current {
                     ParameterSlider(session: session, title: "Durata", value: current.duration.seconds, range: 0.1...2, fallback: 0.6,
@@ -384,6 +485,8 @@ struct SubtitlePanel: View {
                 }
                 .frame(minHeight: 44)
                 .disabled(session.job != nil)
+                CorrectionSection(session: session)
+                SubtitleFileSection(session: session)
                 Text("Tutto avviene sull'iPhone. La prima volta può scaricare il modello della lingua. I sottotitoli già creati vengono sostituiti.")
                     .font(.caption2).foregroundStyle(Color.gray)
             }

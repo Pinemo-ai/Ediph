@@ -30,7 +30,7 @@ final class IntegrationTests: XCTestCase {
 
     /// Strutture identiche in Swift e in Metal: se differiscono, lo shader legge numeri sbagliati.
     func testShaderLayout() {
-        XCTAssertEqual(MemoryLayout<LayerUniforms>.stride, 192)
+        XCTAssertEqual(MemoryLayout<LayerUniforms>.stride, 320)
         XCTAssertEqual(MemoryLayout<TransitionUniforms>.stride, 32)
     }
 

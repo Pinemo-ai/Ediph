@@ -169,3 +169,62 @@ public actor ProjectStore {
         return try decoder.decode(Project.self, from: data)
     }
 }
+
+// MARK: - Versioni
+
+extension ProjectStore {
+    /// Una fotografia del montaggio, a cui si può tornare. I file video non si copiano.
+    public struct Version: Identifiable, Hashable, Sendable {
+        public var id: String           // nome del file
+        public var name: String
+        public var date: Date
+        public var duration: MediaTime
+    }
+
+    private struct Saved: Codable {
+        var name: String
+        var date: Date
+        var project: Data
+    }
+
+    nonisolated func versionsFolder(_ id: Project.ID) -> URL { folder(id).appendingPathComponent("versions", isDirectory: true) }
+
+    public func saveVersion(_ project: Project, name: String, date: Date = Date()) throws {
+        let folder = versionsFolder(project.id)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let saved = Saved(name: name, date: date, project: try JSONEncoder().encode(project))
+        try JSONEncoder().encode(saved).write(to: folder.appendingPathComponent(UUID().uuidString + ".json"), options: .atomic)
+    }
+
+    /// Dalla più recente.
+    public func versions(of id: Project.ID) -> [Version] {
+        savedVersions(id).map { .init(id: $0.file, name: $0.saved.name, date: $0.saved.date, duration: $0.project.duration) }
+            .sorted { $0.date > $1.date }
+    }
+
+    public func version(_ version: Version.ID, of id: Project.ID) throws -> Project {
+        let data = try Data(contentsOf: versionsFolder(id).appendingPathComponent(version))
+        var project = try Self.decode(JSONDecoder().decode(Saved.self, from: data).project)
+        project.id = id             // una copia del progetto porta con sé le versioni dell'originale
+        return project
+    }
+
+    public func deleteVersion(_ version: Version.ID, of id: Project.ID) throws {
+        try FileManager.default.removeItem(at: versionsFolder(id).appendingPathComponent(version))
+    }
+
+    private func savedVersions(_ id: Project.ID) -> [(file: String, saved: Saved, project: Project)] {
+        let folder = versionsFolder(id)
+        return ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).compactMap { name in
+            guard let data = try? Data(contentsOf: folder.appendingPathComponent(name)),
+                  let saved = try? JSONDecoder().decode(Saved.self, from: data),
+                  let project = try? Self.decode(saved.project) else { return nil }
+            return (name, saved, project)
+        }
+    }
+
+    /// File generati citati dalle versioni: non vanno eliminati.
+    func derivedPathsInVersions(_ id: Project.ID) -> Set<String> {
+        savedVersions(id).reduce(into: []) { $0.formUnion($1.project.derivedPaths) }
+    }
+}

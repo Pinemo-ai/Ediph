@@ -55,6 +55,23 @@ public struct SubjectAnalyzer: Sendable {
         return samples
     }
 
+    /// Volto più grande a un istante della clip: centro e misure, in frazioni dell'immagine raddrizzata.
+    public func largestFace(in clip: Clip, url: URL, at local: MediaTime) async throws -> (center: Vec2, size: Vec2)? {
+        guard let source = clip.sourceTime(atLocal: local) else { return nil }
+        let asset = AVURLAsset(url: url)
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 960, height: 960)
+        let image = try await generator.image(at: source.cmTime).image
+        withExtendedLifetime(asset) {}
+        let request = VNDetectFaceRectanglesRequest()
+        try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
+        func area(_ box: CGRect) -> CGFloat { box.width * box.height }
+        let boxes = (request.results ?? []).map(\.boundingBox)
+        guard let box = boxes.max(by: { area($0) < area($1) }) else { return nil }
+        return (Self.center(box), Vec2(Double(box.width), Double(box.height)))
+    }
+
     // MARK: Rilevamento
 
     private static func detect(_ image: CGImage, near last: Vec2?) -> Vec2? {
@@ -119,6 +136,17 @@ public struct SubjectAnalyzer: Sendable {
 }
 
 extension CompositionBuilder {
+    /// Porta un punto dell'immagine raddrizzata (0...1) in quella registrata (0...1).
+    public static func uprightToSource(of url: URL) async throws -> Affine {
+        let source = try await VideoRewriter.open(url)
+        let t = source.transform, w = Double(source.width), h = Double(source.height)
+        let forward = Affine.scale(w, h).then(Affine(a: Double(t.a), b: Double(t.b), c: Double(t.c), d: Double(t.d), tx: 0, ty: 0))
+        let corners = [Vec2(0, 0), Vec2(1, 0), Vec2(0, 1), Vec2(1, 1)].map(forward.apply)
+        let low = Vec2(corners.map(\.x).min()!, corners.map(\.y).min()!), high = Vec2(corners.map(\.x).max()!, corners.map(\.y).max()!)
+        let upright = forward.then(.translation(-low.x, -low.y)).then(.scale(1 / max(high.x - low.x, 1), 1 / max(high.y - low.y, 1)))
+        return upright.inverse ?? .identity
+    }
+
     /// Proporzioni di un video come lo si vede, con la rotazione di ripresa applicata.
     public static func displayAspect(of url: URL) async throws -> Double {
         let asset = AVURLAsset(url: url)

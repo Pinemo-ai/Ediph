@@ -13,6 +13,8 @@ public struct Project: Identifiable, Hashable, Codable, Sendable {
     public var media: [UUID: MediaAsset]
     /// Dal basso verso l'alto: l'indice 0 è la traccia principale.
     public var tracks: [Track]
+    /// Dove si era fermato il lavoro, per riprenderlo dallo stesso punto.
+    public var playhead: MediaTime?
 
     public init(id: UUID = UUID(), name: String, canvas: Canvas = .vertical1080,
                 media: [UUID: MediaAsset] = [:], tracks: [Track] = [Track(kind: .main)]) {
@@ -60,7 +62,8 @@ public struct MediaAsset: Identifiable, Hashable, Codable, Sendable {
     public var beats: [MediaTime]?
     /// Per l'audio elaborato: file di partenza ed effetto, così si può cambiare o tornare indietro.
     public var originalID: UUID?
-    public var voiceEffect: VoiceEffect?
+    public var voiceEffect: VoiceEffect?       // progetti precedenti: ora vale `sound`
+    public var sound: SoundRecipe?
     /// Copia a bassa risoluzione, usata solo dall'anteprima. L'export legge sempre l'originale.
     public var proxyPath: String?
 
@@ -124,6 +127,8 @@ public struct Clip: Identifiable, Hashable, Codable, Sendable {
     // I campi aggiunti dopo la prima versione sono opzionali: i vecchi progetti si riaprono.
     public var fadeIn: MediaTime?
     public var fadeOut: MediaTime?
+    /// Come il livello si mescola con ciò che sta sotto; nil = normale.
+    public var blend: BlendMode?
 
     public init(id: UUID = UUID(), content: ClipContent, start: MediaTime = .zero, duration: MediaTime,
                 speed: SpeedCurve = .normal, transform: ClipTransform = .init(),
@@ -177,6 +182,10 @@ public struct MediaReference: Hashable, Codable, Sendable {
     public var audioDetached: Bool
     /// Versione con fotogrammi generati, per il rallentatore fluido.
     public var smooth: SmoothVideo?
+    /// Versione a risoluzione aumentata.
+    public var enhanced: SmoothVideo?
+    /// Correzione del mosso, legata al file: sopravvive a tagli e cambi di velocità.
+    public var steady: Stabilization?
 
     public init(assetID: UUID, sourceRange: TimeSpan, audioDetached: Bool = false) {
         self.assetID = assetID
@@ -195,6 +204,8 @@ public struct TextContent: Hashable, Codable, Sendable {
     public var styleID: String
     public var words: [Word]
     public var style: TextStyle?
+    /// Se presente, al posto del testo si legge la nota cantata.
+    public var pitch: PitchOverlay?
     /// Creato dai sottotitoli automatici: serve a rigenerarli senza toccare gli altri testi.
     public var isSubtitle: Bool?
     public init(string: String, styleID: String = "default", words: [Word] = [],
@@ -261,8 +272,34 @@ public struct Effect: Identifiable, Hashable, Codable, Sendable {
     }
 }
 
+/// L'ordine è il numero che riceve lo shader: i casi nuovi vanno in fondo.
+public enum BlendMode: String, Codable, Sendable, CaseIterable {
+    case normal, multiply, screen, overlay, add, softLight, difference, darken, lighten, color, luminosity
+
+    public var title: String {
+        switch self {
+        case .normal: "Normale"
+        case .multiply: "Moltiplica"
+        case .screen: "Schermo"
+        case .overlay: "Sovrapponi"
+        case .add: "Somma"
+        case .softLight: "Luce soffusa"
+        case .difference: "Differenza"
+        case .darken: "Scurisci"
+        case .lighten: "Schiarisci"
+        case .color: "Colore"
+        case .luminosity: "Luminosità"
+        }
+    }
+}
+
 public struct Transition: Hashable, Codable, Sendable {
-    public enum Kind: String, Codable, Sendable, CaseIterable { case dissolve, zoomBlur, glitch, slide }
+    /// L'ordine è il numero che riceve lo shader: i casi nuovi vanno sempre in fondo.
+    public enum Kind: String, Codable, Sendable, CaseIterable {
+        case dissolve, zoomBlur, glitch, slide, slideRight, slideUp, slideDown, wipe, diagonal, clock, iris, blinds
+        case checker, fadeBlack, flash, whip, spin, cube, flip, ripple, pixelate, burn, ink, lightLeak
+        case rgbShift, defocus, lumaMelt, doors, kaleido, liquid, filmRoll, shake, heart, stretch, strips, colorSwap
+    }
     public var kind: Kind
     public var duration: MediaTime
     public init(kind: Kind, duration: MediaTime) { self.kind = kind; self.duration = duration }

@@ -204,6 +204,7 @@ public struct LayerMotion: Hashable, Sendable {
     public var offset = Vec2.zero
     public var scale = 1.0
     public var opacity = 1.0
+    public var rotation = 0.0
     public init() {}
 }
 
@@ -278,11 +279,18 @@ extension Clip {
         var position = transform.position.value(at: local)
         position.x += motion.offset.x
         position.y += motion.offset.y
+        // La stabilizzazione muove l'immagine già raddrizzata, prima di qualunque scelta dell'utente.
+        var steady = Vec2.zero, zoom = 1.0
+        if let correction = media?.steady, let source = sourceTime(atLocal: local.clamped(.zero, duration)) {
+            steady = correction.offset(at: source)
+            zoom = correction.zoom
+        }
         let forward = Affine.scale(sourceSize.x, sourceSize.y)          // UV -> pixel
             .then(preferred)
             .then(.translation(-(minX + maxX) / 2, -(minY + maxY) / 2)) // centro nell'origine
-            .then(.scale(fit, fit))
-            .then(.rotation(transform.rotation.value(at: local)))
+            .then(.translation(steady.x * (maxX - minX), steady.y * (maxY - minY)))
+            .then(.scale(fit * zoom, fit * zoom))
+            .then(.rotation(transform.rotation.value(at: local) + motion.rotation))
             .then(.translation(canvasSize.x * (0.5 + position.x), canvasSize.y * (0.5 + position.y)))
             .then(.scale(1 / canvasSize.x, 1 / canvasSize.y))           // pixel -> 0...1
         return forward.inverse

@@ -130,16 +130,21 @@ public enum ColorCube {
         public var curves: [String: [Vec2]] = [:]
         public var lutPath: String?
         public var lutIntensity = 1.0
+        public var look: String?
+        public var lookIntensity = 1.0
+        public init() {}
 
         public var isIdentity: Bool {
             hue.allSatisfy { $0 == 0 } && saturation.allSatisfy { $0 == 0 } && luminance.allSatisfy { $0 == 0 }
                 && curves.values.allSatisfy { $0 == ToneCurve.identity } && (lutPath == nil || lutIntensity == 0)
+                && (look == nil || lookIntensity == 0)
         }
     }
 
     public static func bake(_ recipe: Recipe, lut: CubeLUT?) -> [Float] {
         let all = ToneCurve(recipe.curves["rgb"] ?? ToneCurve.identity)
         let each = ["r", "g", "b"].map { ToneCurve(recipe.curves[$0] ?? ToneCurve.identity) }
+        let look = recipe.look.flatMap(Look.named)
         let n = Double(size - 1)
         var out = [Float]()
         out.reserveCapacity(size * size * size * 3)
@@ -147,6 +152,10 @@ public enum ColorCube {
             var c = [Double(r) / n, Double(g) / n, Double(b) / n]
             for k in 0..<3 { c[k] = min(max(each[k].value(min(max(all.value(c[k]), 0), 1)), 0), 1) }
             c = adjustBands(c, recipe)
+            if let look, recipe.lookIntensity > 0 {
+                let l = look.apply(c)
+                for k in 0..<3 { c[k] += (l[k] - c[k]) * recipe.lookIntensity }
+            }
             if let lut, recipe.lutIntensity > 0 {
                 let l = lut.apply(c)
                 for k in 0..<3 { c[k] += (l[k] - c[k]) * recipe.lutIntensity }
@@ -208,6 +217,10 @@ extension Clip {
         if let e = effect(.lut) {
             r.lutPath = e.resource
             r.lutIntensity = e.parameters["amount"]?.base ?? 1
+        }
+        if let e = effect(.look) {
+            r.look = e.resource
+            r.lookIntensity = e.parameters["amount"]?.base ?? 1
         }
         return r.isIdentity ? nil : r
     }

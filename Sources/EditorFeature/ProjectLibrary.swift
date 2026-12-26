@@ -12,6 +12,7 @@ public struct ProjectLibraryView: View {
     @State private var name = ""
     @State private var message: String?
     @State private var isLoaded = false
+    @State private var showsPage = false
 
     /// `initial`: progetto da aprire subito, usato dalle prove automatiche.
     public init(store: ProjectStore, initial: Project? = nil) {
@@ -43,6 +44,9 @@ public struct ProjectLibraryView: View {
             }
             .navigationTitle("Progetti")
             .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("La mia pagina", systemImage: "person.crop.square") { showsPage = true }
+                }
                 ToolbarItem(placement: .primaryAction) {
                     Button("Nuovo progetto", systemImage: "plus", action: create)
                 }
@@ -50,6 +54,7 @@ public struct ProjectLibraryView: View {
         }
         .preferredColorScheme(.dark)
         .task { await reload() }
+        .sheet(isPresented: $showsPage) { PortfolioScreen(store: store.portfolio) }
         .alert("Rinomina", isPresented: present($renamed)) {
             TextField("Nome", text: $name)
             Button("Salva") {

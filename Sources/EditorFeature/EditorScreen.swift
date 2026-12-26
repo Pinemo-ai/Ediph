@@ -8,6 +8,7 @@ public struct EditorScreen: View {
     @State private var session: EditorSession
     @State private var exports = false
     @State private var picksAudio = false
+    @State private var showsVersions = false
     private let onClose: () -> Void
 
     public init(session: EditorSession, onClose: @escaping () -> Void) {
@@ -42,6 +43,7 @@ public struct EditorScreen: View {
         .preferredColorScheme(.dark)
         .overlay(alignment: .top) { jobBanner }
         .sheet(isPresented: $exports) { ExportSheet(session: session) }
+        .sheet(isPresented: $showsVersions) { VersionsSheet(session: session) }
         .fileImporter(isPresented: $picksAudio, allowedContentTypes: [.audio]) { result in
             guard let url = try? result.get() else { return }
             session.run("Importazione") { try await MediaImporter.addAudio(url, to: session) }
@@ -59,15 +61,16 @@ public struct EditorScreen: View {
     private var topBar: some View {
         HStack {
             Button("Progetti", systemImage: "chevron.left") {
-                session.engine.pause()
-                session.cancelJob()
-                onClose()
+                Task { await session.suspend(); onClose() }
             }
             .labelStyle(.iconOnly)
             .frame(minWidth: 44, minHeight: 44)
             Spacer()
             Text(session.project.name).font(.subheadline).lineLimit(1)
             Spacer()
+            Button("Versioni", systemImage: "clock.arrow.circlepath") { showsVersions = true }
+                .labelStyle(.iconOnly)
+                .frame(minWidth: 44, minHeight: 44)
             Button("Esporta") { exports = true }
                 .buttonStyle(.borderedProminent)
                 .disabled(session.project.duration == .zero || session.job != nil)
@@ -153,6 +156,13 @@ public struct EditorScreen: View {
             .tint(session.recorder.isRecording ? Color.red : Color.white)
         open(.stickers, "face.smiling")
         Button("Regolazione", systemImage: "slider.horizontal.3") { session.addAdjustment() }
+        open(.pitch, "tuningfork")
+        open(.highlights, "wand.and.stars")
+        open(.script, "text.quote")
+        if !session.project.templateSlots.isEmpty {
+            ReplaceButton(session: session, title: "Usa come modello", icon: "rectangle.stack.badge.play", slots: session.project.templateSlots)
+                .disabled(session.job != nil)
+        }
         open(.format, "aspectratio")
         open(.tracks, "square.3.layers.3d")
     }
@@ -164,12 +174,18 @@ public struct EditorScreen: View {
         if clip.media != nil {
             open(.speed, "speedometer")
             if isAudio || hasAudio(clip) { open(.audio, "speaker.wave.2") }
+            if isAudio { open(.karaoke, "music.mic") }
+            if isAudio || hasAudio(clip) { open(.pitch, "tuningfork") }
         }
         if !isAudio {
             open(.color, "camera.filters")
             open(.effects, "sparkles")
             if clip.content != .adjustment { open(.mask, "person.crop.rectangle") }
             if isVideo(clip) {
+                Button("Fermo", systemImage: "pause.rectangle") { session.freezeFrame() }
+                    .disabled(session.job != nil || !isOnMain(clip))
+                open(.steady, "gyroscope")
+                open(.retouch, "face.smiling.inverse")
                 Button("Centra soggetto", systemImage: "person.fill.viewfinder") { session.reframeSelection() }
                     .disabled(session.job != nil)
             }
@@ -181,6 +197,8 @@ public struct EditorScreen: View {
                 Button("Reimposta", systemImage: "arrow.counterclockwise") { session.editClip { $0.resetTransform() } }
             }
             if clip.media != nil {
+                ReplaceButton(session: session, title: "Sostituisci", icon: "arrow.triangle.2.circlepath", slots: [clip.id])
+                    .disabled(session.job != nil)
                 Button("Sovrapponi", systemImage: "pip") { session.toggleOverlay() }
             }
         }
@@ -189,6 +207,10 @@ public struct EditorScreen: View {
 
     private func isVideo(_ clip: Clip) -> Bool {
         clip.media.flatMap { session.project.media[$0.assetID]?.kind } == .video
+    }
+
+    private func isOnMain(_ clip: Clip) -> Bool {
+        session.project.path(of: clip.id).map { session.project.tracks[$0.track].isMagnetic } ?? false
     }
 
     private func hasAudio(_ clip: Clip) -> Bool {
@@ -212,6 +234,12 @@ public struct EditorScreen: View {
         case .subtitles: SubtitlePanel(session: session)
         case .format: FormatPanel(session: session)
         case .tracks: TracksPanel(session: session)
+        case .karaoke: KaraokePanel(session: session)
+        case .pitch: PitchPanel(session: session)
+        case .steady: SteadyPanel(session: session)
+        case .highlights: HighlightsPanel(session: session)
+        case .retouch: RetouchPanel(session: session)
+        case .script: ScriptPanel(session: session)
         }
     }
 

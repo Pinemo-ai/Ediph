@@ -24,7 +24,7 @@ extension Clip {
             + media.sourceRange.duration.scaled(by: speed.integral(x) / speed.average)
     }
 
-    private func shiftingKeyframes(by delta: MediaTime) -> Clip {
+    func shiftingKeyframes(by delta: MediaTime) -> Clip {
         var c = self
         c.opacity = opacity.shifted(by: delta)
         c.volume = volume.shifted(by: delta)
@@ -36,6 +36,7 @@ extension Clip {
         }
         if case .text(var text) = content {
             for i in text.words.indices { text.words[i].span.start += delta }
+            text.pitch?.offset += delta.seconds
             c.content = .text(text)
         }
         return c

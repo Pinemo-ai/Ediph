@@ -4,10 +4,11 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct ColorPanel: View {
-    enum Tab: String, CaseIterable { case base = "Base", wheels = "Ruote", curves = "Curve", hsl = "HSL", lut = "LUT" }
+    enum Tab: String, CaseIterable { case looks = "Filtri", base = "Base", wheels = "Ruote", curves = "Curve", hsl = "HSL", lut = "LUT" }
 
     let session: EditorSession
-    @State private var tab = Tab.base
+    @State private var tab = Tab.looks
+    @State private var group = Look.Group.film
     @State private var channel = "rgb"
     @State private var band = 0
     @State private var picksLUT = false
@@ -17,6 +18,7 @@ struct ColorPanel: View {
         PanelFrame(session: session, title: "Colore", onReset: reset) {
             ChoiceRow(options: Tab.allCases.map { ($0.rawValue, $0) }, selection: tab) { tab = $0 }
             switch tab {
+            case .looks: looks
             case .base: base
             case .wheels: wheels
             case .curves: curves
@@ -35,6 +37,7 @@ struct ColorPanel: View {
 
     private func reset() {
         let kind: Effect.Kind? = switch tab {
+        case .looks: .look
         case .base, .wheels: nil
         case .curves: .curves
         case .hsl: .hsl
@@ -59,7 +62,34 @@ struct ColorPanel: View {
         ("Saturazione", "saturation", 0...2, 1), ("Temperatura", "temperature", -1...1, 0),
     ]
 
-    private var base: some View {
+    @ViewBuilder private var looks: some View {
+        let current = session.selectedClip?.effect(.look)?.resource
+        ChoiceRow(options: Look.Group.allCases.map { ($0.rawValue, $0) }, selection: group) { group = $0 }
+        ChoiceRow(options: Look.all.filter { $0.group == group }.map { ($0.name, $0.name) }, selection: current) { name in
+            session.editClip { clip in
+                if clip.effect(.look)?.resource == name { clip.removeEffect(.look); return }
+                clip.editEffect(.look) {
+                    $0.resource = name
+                    $0.parameters["amount"] = $0.parameters["amount"] ?? .init(0.8)
+                }
+            }
+        }
+        if current != nil {
+            ParameterSlider(session: session, title: "Intensità", value: session.parameter(.look, "amount", default: 0.8),
+                            range: 0...1, fallback: 0.8) { session.setParameter(.look, "amount", $0) }
+        }
+        if session.selectedClip?.media != nil {
+            Group {
+                Button("Correzione automatica", systemImage: "wand.and.rays") { session.correctColorsAutomatically() }.frame(minHeight: 44)
+                Button("Uguaglia alla clip precedente", systemImage: "square.on.square") { session.matchPreviousClip() }.frame(minHeight: 44)
+                ColorSourceButton(session: session).frame(minHeight: 44)
+            }
+            .font(.footnote)
+            .disabled(session.job != nil)
+        }
+    }
+
+    @ViewBuilder private var base: some View {
         ForEach(Self.controls, id: \.key) { c in
             ParameterSlider(session: session, title: c.title, value: session.parameter(.colorGrade, c.key, default: c.fallback),
                             range: c.range, fallback: c.fallback) { session.setParameter(.colorGrade, c.key, $0) }

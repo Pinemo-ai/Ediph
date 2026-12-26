@@ -11,9 +11,10 @@ extension Clip {
     public func videoFiles(in asset: MediaAsset, usesProxies: Bool) -> [VideoFile] {
         var files: [VideoFile] = []
         // Se la clip è stata allungata oltre il tratto elaborato, quel file non basta più.
-        if let range = media?.sourceRange, let smooth = media?.smooth,
-           smooth.span.start <= range.start, smooth.span.end >= range.end {
-            files.append(.init(path: smooth.relativePath, offset: smooth.span.start))
+        if let range = media?.sourceRange {
+            for file in [media?.smooth, media?.enhanced].compactMap({ $0 }) where file.span.start <= range.start && file.span.end >= range.end {
+                files.append(.init(path: file.relativePath, offset: file.span.start))
+            }
         }
         if usesProxies, let proxy = asset.proxyPath { files.append(.init(path: proxy, offset: .zero)) }
         files.append(.init(path: asset.relativePath, offset: .zero))
@@ -90,7 +91,7 @@ extension Project {
     public var derivedPaths: Set<String> {
         var paths = Set(media.values.compactMap(\.proxyPath))
         for clip in tracks.flatMap(\.clips) {
-            if let path = clip.media?.smooth?.relativePath { paths.insert(path) }
+            for file in [clip.media?.smooth, clip.media?.enhanced].compactMap({ $0 }) { paths.insert(file.relativePath) }
         }
         return paths
     }
@@ -107,7 +108,7 @@ extension ProjectStore {
     /// Libera lo spazio dei file generati che nessuna clip usa più. Da chiamare all'apertura
     /// del progetto, quando la cronologia è vuota e nessun annullamento può richiamarli.
     public func removeUnusedDerived(of project: Project) {
-        let used = project.derivedPaths, fm = FileManager.default
+        let used = project.derivedPaths.union(derivedPathsInVersions(project.id)), fm = FileManager.default
         let folder = mediaFolder(project.id)
         for name in (try? fm.contentsOfDirectory(atPath: folder.path)) ?? []
         where name.hasPrefix(Self.derivedPrefix) && !used.contains("media/" + name) {

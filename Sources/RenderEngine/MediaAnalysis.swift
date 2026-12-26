@@ -64,7 +64,7 @@ public actor ThumbnailStore {
 public actor AudioAnalyzer {
     private var levels: [URL: AudioLevels] = [:]
     private var running: [URL: Task<AudioLevels?, Never>] = [:]
-    private static let rate = 11_025.0
+    public static let rate = 11_025.0
 
     public init() {}
 
@@ -93,6 +93,28 @@ public actor AudioAnalyzer {
         running[url] = nil
         levels[url] = result
         return result
+    }
+
+    /// Campioni mono a `rate`, per i confronti tra registrazioni. `span` è nel tempo del file.
+    public func samples(for url: URL, span: TimeSpan? = nil) async throws -> [Float] {
+        try await Task.detached(priority: .userInitiated) {
+            let first = Int((span?.start.seconds ?? 0) * Self.rate)
+            let last = min(Int((span?.end.seconds ?? 600) * Self.rate), first + Int(Self.rate * 600))
+            var position = 0, result: [Float] = []
+            try await Self.read(url) { chunk in
+                let from = max(0, first - position), to = min(chunk.count, last - position)
+                if from < to { result += chunk[from..<to] }
+                position += chunk.count
+                return position < last
+            }
+            return result
+        }.value
+    }
+
+    /// Altezza della voce ogni due centesimi di secondo, nel tempo del file a partire da `span.start`.
+    public func pitch(for url: URL, span: TimeSpan) async throws -> [Float] {
+        let samples = try await samples(for: url, span: span)
+        return await Task.detached(priority: .userInitiated) { PitchDetector(rate: Self.rate).track(samples) }.value
     }
 
     /// Battiti dei primi dieci minuti del brano.

@@ -21,6 +21,17 @@ enum MediaImporter {
                                            kind: isVideo ? .video : .image, in: session), after: previous)
     }
 
+    /// Solo il file, senza metterlo in timeline: per modelli e sostituzioni.
+    @MainActor
+    static func fetch(_ item: PhotosPickerItem, for session: EditorSession) async throws -> MediaAsset {
+        let isVideo = item.supportedContentTypes.contains { $0.conforms(to: .movie) }
+        let file: URL? = isVideo
+            ? try await item.loadTransferable(type: ImportedMovie.self)?.url
+            : try await item.loadTransferable(type: ImportedImage.self)?.url
+        guard let file else { throw ImportError.unreadable }
+        return try await store(file, move: true, name: isVideo ? "Video" : "Foto", kind: isVideo ? .video : .image, in: session)
+    }
+
     /// File scelto dall'app File: l'accesso è temporaneo, quindi si copia subito.
     @MainActor
     static func addAudio(_ url: URL, to session: EditorSession) async throws {
@@ -134,5 +145,57 @@ struct ImportButton: View {
                 }
             }
         }
+    }
+}
+
+/// Scelta di foto e video per sostituire contenuti già montati.
+struct ReplaceButton: View {
+    let session: EditorSession
+    let title: String
+    let icon: String
+    /// Clip da riempire, in ordine.
+    let slots: [Clip.ID]
+    @State private var items: [PhotosPickerItem] = []
+
+    var body: some View {
+        PhotosPicker(selection: $items, maxSelectionCount: slots.count, selectionBehavior: .ordered,
+                     matching: .any(of: [.videos, .images]), preferredItemEncoding: .current) {
+            Label(title, systemImage: icon)
+        }
+        .onChange(of: items) {
+            guard !items.isEmpty else { return }
+            let chosen = items
+            items = []
+            session.run("Importazione") {
+                var assets: [MediaAsset] = []
+                for item in chosen {
+                    try Task.checkCancellation()
+                    assets.append(try await MediaImporter.fetch(item, for: session))
+                }
+                // Un solo passo di annullamento per tutto il modello.
+                session.perform { project in
+                    for (slot, asset) in zip(slots, assets) { try project.replaceMedia(of: slot, with: asset) }
+                }
+            }
+        }
+    }
+}
+
+/// Copia i colori da una foto scelta nella libreria.
+struct ColorSourceButton: View {
+    let session: EditorSession
+    @State private var item: PhotosPickerItem?
+
+    var body: some View {
+        PhotosPicker(selection: $item, matching: .images) { Label("Copia i colori da una foto", systemImage: "eyedropper.halffull") }
+            .onChange(of: item) {
+                guard let chosen = item else { return }
+                item = nil
+                session.run("Lettura dei colori") {
+                    guard let file = try await chosen.loadTransferable(type: ImportedImage.self)?.url else { throw MediaImporter.ImportError.unreadable }
+                    defer { try? FileManager.default.removeItem(at: file) }
+                    try await session.matchColors(to: file, span: nil, name: "Dalla foto")
+                }
+            }
     }
 }

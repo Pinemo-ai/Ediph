@@ -46,6 +46,7 @@ final class MetalRenderer: @unchecked Sendable {
     /// nil dove la GPU non sa rileggere il pixel già disegnato (possibile nel simulatore):
     /// il livello di regolazione allora non ha effetto, ma tutto il resto funziona.
     private let adjustmentPipeline: (any MTLRenderPipelineState)?
+    private let blendPipeline: (any MTLRenderPipelineState)?
     private let cache: CVMetalTextureCache
     /// Texture neutre: Metal richiede che ogni texture dichiarata nello shader sia assegnata.
     private let blank2D: any MTLTexture
@@ -78,6 +79,7 @@ final class MetalRenderer: @unchecked Sendable {
         layerPipeline = try pipeline("layer_fragment", blending: true)
         transitionPipeline = try pipeline("transition_fragment", blending: true)
         adjustmentPipeline = try? pipeline("adjustment_fragment", blending: false)
+        blendPipeline = try? pipeline("blend_fragment", blending: false)
 
         var cache: CVMetalTextureCache?
         let status = CVMetalTextureCacheCreate(kCFAllocatorDefault, nil, device, nil, &cache)
@@ -186,7 +188,8 @@ final class MetalRenderer: @unchecked Sendable {
             }
             switch call {
             case .layer(let layer):
-                encoder.setRenderPipelineState(layerPipeline)
+                // Senza rilettura del pixel il livello si vede comunque, in fusione normale.
+                encoder.setRenderPipelineState(layer.uniforms.skin.w > 0.5 ? blendPipeline ?? layerPipeline : layerPipeline)
                 bind(layer.uniforms, 0)
             case .transition(let a, let b, let t):
                 encoder.setRenderPipelineState(transitionPipeline)
