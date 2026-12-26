@@ -1,0 +1,115 @@
+name: 2 Foto delle schermate
+
+# Solo su richiesta: scheda Actions > 2 Foto delle schermate > Run workflow.
+# Apre l'app nel simulatore e salva un'immagine di ogni pannello nell'archivio "schermate".
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  schermate:
+    name: iOS 26
+    runs-on: macos-26
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: App
+    steps:
+      - uses: actions/checkout@v5
+      - name: Apre il pacchetto
+        # Gli altri passi lavorano in App; lo zip sta nella cartella principale.
+        working-directory: ${{ github.workspace }}
+        run: |
+          # Basta caricare VideoEditorKit.zip nella pagina principale: qui sostituisce i sorgenti.
+          # In Python e non con unzip: i Mac di GitHub ne hanno versioni diverse, che si comportano in modo diverso.
+          python3 - <<'FINE'
+          import glob, os, shutil, sys, zipfile
+          print("Commit", os.environ.get("GITHUB_SHA"), "file:", sorted(os.listdir(".")))
+          best = None
+          for name in glob.glob("*.zip"):
+              try:
+                  with zipfile.ZipFile(name) as z:
+                      names = z.namelist()
+                      if "VideoEditorKit/Package.swift" not in names: continue
+                      stamp = z.read("VideoEditorKit/VERSIONE").decode().strip() if "VideoEditorKit/VERSIONE" in names else "0"
+              except zipfile.BadZipFile:
+                  print("Zip rovinato, lo salto:", name); continue
+              if best is None or stamp > best[0]: best = (stamp, name)
+          if best is None:
+              print("::error::In questo commit non c'e' un VideoEditorKit.zip utilizzabile"); sys.exit(1)
+          print("Uso", best[1], "versione", best[0])
+          shutil.rmtree("pacchetto", ignore_errors=True)
+          with zipfile.ZipFile(best[1]) as z: z.extractall("pacchetto")
+          for part in ["Sources", "Tests", "App", "Package.swift"]:
+              if os.path.isdir(part): shutil.rmtree(part)
+              elif os.path.exists(part): os.remove(part)
+              shutil.move("pacchetto/VideoEditorKit/" + part, part)
+          shutil.rmtree("pacchetto")
+          print("Caratteri:", len(os.listdir("Sources/RenderEngine/Fonts")))
+          FINE
+      - name: Compilatore degli shader Metal
+        run: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
+
+      - name: Avvio del simulatore
+        run: |
+          xcodebuild -version
+          xcrun simctl list devices available -j > /tmp/sim.json
+          python3 - <<'PY' >> "$GITHUB_ENV"
+          import json, re
+          best = None
+          for runtime, devices in json.load(open('/tmp/sim.json'))['devices'].items():
+              m = re.search(r'iOS-(\d+)-(\d+)', runtime)
+              if not m or int(m[1]) < 26: continue
+              for d in devices:
+                  if not d['name'].startswith('iPhone'): continue
+                  key = ((int(m[1]), int(m[2])), 'Pro' in d['name'] and 'Max' not in d['name'], d['name'])
+                  if best is None or key > best[0]: best = (key, d['udid'], d['name'])
+          assert best, 'nessun iPhone con iOS 26 o successivo'
+          print(f"SIM={best[1]}")
+          print(f"SIM_NOME={best[2]}, iOS {best[0][0][0]}.{best[0][0][1]}")
+          PY
+
+      - name: Compilazione dell'app
+        run: |
+          set -o pipefail
+          echo "Simulatore: $SIM_NOME"
+          xcrun simctl boot "$SIM" || true
+          mkdir -p Risultati
+          xcodebuild build-for-testing -project Ediph.xcodeproj -scheme Ediph \
+            -destination "id=$SIM" -derivedDataPath /tmp/dd CODE_SIGN_IDENTITY=- 2>&1 | tee Risultati/compilazione.log
+
+      - name: Fotografie
+        run: |
+          set -o pipefail
+          xcrun simctl bootstatus "$SIM" -b
+          xcodebuild test-without-building -project Ediph.xcodeproj -scheme Ediph \
+            -only-testing:EdiphUITests/EditorUITests/testAlbum \
+            -destination "id=$SIM" -derivedDataPath /tmp/dd 2>&1 | tee Risultati/prove.log
+
+      # Le annotazioni si leggono in fondo alla pagina della prova, senza aprire il registro.
+      - name: Errori in evidenza
+        if: failure()
+        run: |
+          grep -hE '\.(swift|metal):[0-9]+:[0-9]+: error:' Risultati/*.log 2>/dev/null | sort -u | head -10 \
+            | sed -E "s#^${GITHUB_WORKSPACE}/##; s#^([^:]+):([0-9]+):([0-9]+): error: (.*)#::error file=\1,line=\2,col=\3::\1:\2 \4#" || true
+
+      - name: Riepilogo
+        if: always()
+        run: |
+          {
+            echo "### schermate ($SIM_NOME)"
+            echo '```'
+            cat Risultati/esito.txt 2>/dev/null || echo 'nessun esito registrato'
+            grep -hE 'error:|Test Case .*(passed|failed)' Risultati/*.log 2>/dev/null | sort -u | head -60
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Risultati
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: schermate
+          path: App/Risultati
+          if-no-files-found: ignore
