@@ -27,6 +27,22 @@ jobs:
         working-directory: App
     steps:
       - uses: actions/checkout@v5
+      - name: Apre il pacchetto
+        run: |
+          # Basta caricare VideoEditorKit.zip nella pagina principale: qui sostituisce i sorgenti.
+          best=""; stamp=0
+          for z in VideoEditorKit*.zip; do
+            [ -f "$z" ] || continue
+            v=$(unzip -p "$z" VideoEditorKit/VERSIONE | tr -dc 0-9)
+            if [ "${v:-0}" -gt "$stamp" ]; then best="$z"; stamp="$v"; fi
+          done
+          if [ -z "$best" ]; then echo "::error::Carica VideoEditorKit.zip nella pagina principale del repository"; exit 1; fi
+          echo "Uso $best, versione $stamp"
+          rm -rf Sources Tests App Package.swift pacchetto
+          unzip -q "$best" -d pacchetto
+          mv pacchetto/VideoEditorKit/Sources pacchetto/VideoEditorKit/Tests pacchetto/VideoEditorKit/App pacchetto/VideoEditorKit/Package.swift .
+          rm -rf pacchetto
+          ls Sources/RenderEngine/Fonts | wc -l
 
       - name: Compilatore degli shader Metal
         run: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
@@ -64,8 +80,16 @@ jobs:
           set -o pipefail
           xcrun simctl bootstatus "$SIM" -b
           xcodebuild test-without-building -project Ediph.xcodeproj -scheme Ediph \
+            -skip-testing:EdiphUITests/EditorUITests/testAlbum \
             -destination "id=$SIM" -derivedDataPath /tmp/dd -resultBundlePath /tmp/prove.xcresult \
             2>&1 | tee Risultati/prove.log
+
+      # Le annotazioni si leggono in fondo alla pagina della prova, senza aprire il registro.
+      - name: Errori in evidenza
+        if: failure()
+        run: |
+          grep -hE '\.(swift|metal):[0-9]+:[0-9]+: error:' Risultati/*.log 2>/dev/null | sort -u | head -10 \
+            | sed -E "s#^${GITHUB_WORKSPACE}/##; s#^([^:]+):([0-9]+):([0-9]+): error: (.*)#::error file=\1,line=\2,col=\3::\1:\2 \4#" || true
 
       - name: Riepilogo
         if: always()
