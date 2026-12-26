@@ -1,7 +1,7 @@
 name: Compila e prova
 
+# Solo su richiesta: scheda Actions > Compila e prova > Run workflow.
 on:
-  push:
   workflow_dispatch:
 
 permissions:
