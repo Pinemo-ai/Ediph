@@ -4,7 +4,7 @@ import Observation
 import RenderEngine
 
 public enum Tool: String, Identifiable, CaseIterable, Sendable {
-    case text, stickers, audio, speed, color, effects, mask, transition, subtitles, format
+    case text, stickers, audio, speed, color, effects, mask, transition, subtitles, format, tracks
     public var id: String { rawValue }
 
     public var title: String {
@@ -19,12 +19,13 @@ public enum Tool: String, Identifiable, CaseIterable, Sendable {
         case .transition: "Transizione"
         case .subtitles: "Sottotitoli"
         case .format: "Formato"
+        case .tracks: "Tracce"
         }
     }
 
     func isAvailable(for clip: Clip?) -> Bool {
         switch self {
-        case .stickers, .subtitles, .format: return true
+        case .stickers, .subtitles, .format, .tracks: return true
         case .transition: return false
         case .text: if case .text = clip?.content { return true } else { return false }
         case .audio, .speed: return clip?.media != nil
@@ -155,6 +156,10 @@ public final class EditorSession {
         case TranscriptionError.unsupportedLanguage: "Lingua non supportata"
         case TranscriptionError.noAudio: "Il montaggio non contiene voce da trascrivere"
         case CubeLUT.ParseError.unsupported1D: "Le LUT 1D non sono supportate: serve un file .cube 3D"
+        case SubjectAnalyzer.AnalysisError.nothingFound: "Nessun soggetto riconoscibile in questa clip"
+        case SubjectAnalyzer.AnalysisError.lost: "Il soggetto si perde subito: sposta il livello sopra qualcosa di ben visibile e riprova"
+        case VoiceProcessor.ProcessingError.noAudio: "Questa clip non ha audio"
+        case VoiceProcessor.ProcessingError.unsupported: "Elaborazione non disponibile su questo iPhone"
         case is CubeLUT.ParseError: "Il file .cube non è valido"
         case PhotoLibrary.SaveError.denied: "Consenti l'accesso a Foto in Impostazioni"
         default: error.localizedDescription
@@ -370,6 +375,79 @@ public final class EditorSession {
             let clips = SubtitleBuilder.clips(from: words, style: style)
             guard !clips.isEmpty else { message = "Nessuna parola riconosciuta"; return }
             perform { $0.replaceSubtitles(with: clips) }
+        }
+    }
+
+    /// Applica un trattamento alla voce, o torna all'originale con nil. Un file già elaborato si riusa.
+    public func setVoiceEffect(_ effect: VoiceEffect?) {
+        guard let id = selection, let assetID = selectedClip?.media?.assetID, let current = project.media[assetID] else { return }
+        guard current.voiceEffect != effect else { return }
+        guard let effect else {
+            perform { try $0.restoreOriginalAudio(id) }
+            return
+        }
+        let originalID = current.originalID ?? assetID
+        if let ready = project.media.values.first(where: { $0.originalID == originalID && $0.voiceEffect == effect }) {
+            applyProcessed(ready, to: id)
+            return
+        }
+        guard let original = project.media[originalID] else { return }
+        let folder = store.folder(project.id)
+        run("Elaborazione della voce") { [self] in
+            let newID = UUID(), path = "media/\(newID.uuidString).m4a"
+            try await VoiceProcessor().process(folder.appendingPathComponent(original.relativePath), effect: effect,
+                                               to: folder.appendingPathComponent(path))
+            var asset = MediaAsset(id: newID, kind: .audio, name: original.name, relativePath: path,
+                                   duration: original.duration, hasAudio: true)
+            asset.originalID = originalID
+            asset.voiceEffect = effect
+            applyProcessed(asset, to: id)
+        }
+    }
+
+    private func applyProcessed(_ asset: MediaAsset, to id: Clip.ID) {
+        var result: Clip.ID?
+        perform { result = try $0.useProcessedAudio(asset, for: id) }
+        // Se l'audio è stato separato dal video, la selezione passa alla clip audio.
+        if let result { selection = result }
+    }
+
+    // MARK: Soggetto
+
+    /// Riempie il formato scelto tenendo la persona (o il punto d'interesse) al centro.
+    public func reframeSelection() {
+        guard let clip = selectedClip, let url = url(of: clip) else { return }
+        let canvas = Double(project.canvas.width) / Double(project.canvas.height)
+        run("Ricerca del soggetto") { [self] in
+            let aspect = try await CompositionBuilder.displayAspect(of: url)
+            let samples = try await SubjectAnalyzer().mainSubject(of: clip, url: url)
+            perform { try $0.update(clip.id) { $0.reframe(samples, sourceAspect: aspect, canvasAspect: canvas) } }
+        }
+    }
+
+    /// Il testo o lo sticker selezionato segue ciò che ha sotto, dall'istante corrente in poi.
+    public func followSubject() {
+        guard let layer = selectedClip else { return }
+        let now = engine.currentTime.clamped(layer.start, layer.span.end)
+        guard let main = project.tracks.first(where: \.isMagnetic)?.clips.last(where: { $0.span.contains(now) }),
+              let asset = main.media.flatMap({ project.media[$0.assetID] }), asset.kind == .video, let url = url(of: main) else {
+            message = "Porta il cursore dove il livello sta sopra un video"
+            return
+        }
+        let canvas = Vec2(Double(project.canvas.width), Double(project.canvas.height))
+        let position = layer.transform.position.value(at: now - layer.start)
+        run("Inseguimento") { [self] in
+            let aspect = try await CompositionBuilder.displayAspect(of: url)
+            let target = Vec2(0.5 + position.x, 0.5 + position.y)
+            guard let point = main.imagePoint(underCanvas: target, at: now, sourceAspect: aspect, canvasSize: canvas),
+                  (0...1).contains(point.x), (0...1).contains(point.y) else { throw SubjectAnalyzer.AnalysisError.lost }
+            let samples = try await SubjectAnalyzer().track(point, in: main, url: url, from: now - main.start)
+            let path = samples.compactMap { s -> (time: MediaTime, point: Vec2)? in
+                let time = main.start + s.time
+                guard time <= layer.span.end else { return nil }
+                return main.canvasPoint(ofImage: s.center, at: time, sourceAspect: aspect, canvasSize: canvas).map { (time, $0) }
+            }
+            perform { try $0.update(layer.id) { $0.follow(path) } }
         }
     }
 

@@ -132,9 +132,9 @@ struct AudioPanel: View {
                 action("Abbassa sotto la voce", "waveform.badge.minus") { session.duckUnderVoice() }
                 action("Trova i battiti", "metronome") { session.detectBeats() }
                 if let id = clip.media?.assetID, let beats = session.project.media[id]?.beats {
-                    Text("\(beats.count) battiti: le clip si agganciano a questi punti")
-                        .font(.caption2).foregroundStyle(Color.gray)
+                    BeatCutSection(session: session, music: clip.id, count: beats.count)
                 }
+                VoiceSection(session: session)
                 if clip.media?.audioDetached == false, session.project.path(of: clip.id).map({ session.project.tracks[$0.track].kind != .audio }) ?? false {
                     action("Separa l'audio", "scissors") { session.detachAudio() }
                 }

@@ -58,6 +58,9 @@ public struct MediaAsset: Identifiable, Hashable, Codable, Sendable {
     public var hasAudio: Bool
     /// Battiti rilevati, nel tempo del file. Diventano punti di aggancio in timeline.
     public var beats: [MediaTime]?
+    /// Per l'audio elaborato: file di partenza ed effetto, così si può cambiare o tornare indietro.
+    public var originalID: UUID?
+    public var voiceEffect: VoiceEffect?
 
     public init(id: UUID = UUID(), kind: Kind, name: String, relativePath: String,
                 duration: MediaTime, hasAudio: Bool) {
@@ -68,6 +71,11 @@ public struct MediaAsset: Identifiable, Hashable, Codable, Sendable {
         self.duration = duration
         self.hasAudio = hasAudio
     }
+}
+
+/// Trattamenti della voce. L'elaborazione crea un nuovo file: l'originale non si tocca.
+public enum VoiceEffect: String, Codable, Sendable, CaseIterable {
+    case clean, telephone, hall, high, deep, robot
 }
 
 // MARK: - Tracce e clip

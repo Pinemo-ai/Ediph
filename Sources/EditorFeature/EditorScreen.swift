@@ -154,6 +154,7 @@ public struct EditorScreen: View {
         open(.stickers, "face.smiling")
         Button("Regolazione", systemImage: "slider.horizontal.3") { session.addAdjustment() }
         open(.format, "aspectratio")
+        open(.tracks, "square.3.layers.3d")
     }
 
     @ViewBuilder private func clipTools(_ clip: Clip) -> some View {
@@ -168,11 +169,26 @@ public struct EditorScreen: View {
             open(.color, "camera.filters")
             open(.effects, "sparkles")
             if clip.content != .adjustment { open(.mask, "person.crop.rectangle") }
+            if isVideo(clip) {
+                Button("Centra soggetto", systemImage: "person.fill.viewfinder") { session.reframeSelection() }
+                    .disabled(session.job != nil)
+            }
+            if clip.media == nil, clip.content != .adjustment {
+                Button("Segui", systemImage: "scope") { session.followSubject() }
+                    .disabled(session.job != nil)
+            }
+            if clip.transform != ClipTransform() {
+                Button("Reimposta", systemImage: "arrow.counterclockwise") { session.editClip { $0.resetTransform() } }
+            }
             if clip.media != nil {
                 Button("Sovrapponi", systemImage: "pip") { session.toggleOverlay() }
             }
         }
         Button("Duplica", systemImage: "plus.square.on.square") { session.duplicateSelection() }
+    }
+
+    private func isVideo(_ clip: Clip) -> Bool {
+        clip.media.flatMap { session.project.media[$0.assetID]?.kind } == .video
     }
 
     private func hasAudio(_ clip: Clip) -> Bool {
@@ -195,6 +211,7 @@ public struct EditorScreen: View {
         case .transition: TransitionPanel(session: session)
         case .subtitles: SubtitlePanel(session: session)
         case .format: FormatPanel(session: session)
+        case .tracks: TracksPanel(session: session)
         }
     }
 

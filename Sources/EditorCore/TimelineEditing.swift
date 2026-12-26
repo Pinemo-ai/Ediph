@@ -376,7 +376,7 @@ extension Project {
 
     // Invarianti ----------------------------------------------------------------
 
-    private mutating func shiftLinked(_ link: UUID, excluding id: Clip.ID, by delta: MediaTime) {
+    mutating func shiftLinked(_ link: UUID, excluding id: Clip.ID, by delta: MediaTime) {
         guard delta != .zero else { return }
         for t in tracks.indices where !tracks[t].isMagnetic {
             for c in tracks[t].clips.indices

@@ -17,7 +17,10 @@ Editor video per iPhone. Progetto Xcode in `App/Ediph.xcodeproj`, librerie in `S
 - **Livelli:** video, foto, testi, sticker, regolazioni; posizione, scala e rotazione con le dita; keyframe.
 - **Colore:** regolazioni base, ruote, curve RGB, HSL a sei fasce, LUT `.cube` in ingresso e in uscita.
 - **Effetti:** sfocatura, nitidezza, vignettatura, grana, separazione RGB, pixel, maschere, rimozione dello sfondo.
-- **Audio:** musica, voce fuori campo, dissolvenze, ducking, battiti con aggancio.
+- **Audio:** musica, voce fuori campo, dissolvenze, ducking, battiti con aggancio, montaggio a tempo,
+  riduzione del rumore e cinque effetti vocali.
+- **Automatismi:** inquadratura che segue il soggetto, testi e sticker che inseguono ciò che hanno sotto.
+- **Tracce:** silenzio, visibilità, blocco e ordine dei livelli.
 - **Testo:** stili, animazioni, sottotitoli automatici con parola evidenziata.
 - **Esportazione:** 720p, 1080p, 4K; 24, 30, 60 fps; HEVC e H.264; salvataggio in Foto.
 
@@ -35,6 +38,11 @@ Mac con Xcode 26 o successivo (Xcode 27 richiede macOS 26.6) e iPhone con iOS 26
 
 Partono **solo a mano**: scheda Actions > Compila e prova > Run workflow. I caricamenti non avviano nulla.
 
+## Prove su Codemagic
+
+Alternativa quando i Mac di GitHub sono occupati. `codemagic.yaml` definisce due flussi, solo a mano:
+**Compila l'app** e **Compila e prova nel simulatore**.
+
 ## Stato delle verifiche
 
 - **Nucleo:** compilato ed eseguito con Swift 6.0.2, tutti i test superati.
@@ -42,9 +50,9 @@ Partono **solo a mano**: scheda Actions > Compila e prova > Run workflow. I cari
 - **Motore e interfaccia:** tipi controllati contro dichiarazioni sostitutive ricavate dalla documentazione Apple.
   La versione del 25 dicembre 2026 compilava e funzionava nei simulatori iOS 26.5 e 27.2; **le funzioni aggiunte
   dopo non sono ancora state compilate con Xcode**.
-- **Mai provati:** iPhone reale, video 4K, sottotitoli, rimozione dello sfondo, microfono, salvataggio in Foto.
+- **Mai provati:** iPhone reale, video 4K, sottotitoli, rimozione dello sfondo, microfono, effetti vocali,
+  inseguimento del soggetto, salvataggio in Foto.
 
 ## Non ancora presenti
 
-HDR e Log, file proxy, slow motion con fotogrammi generati, tracking, auto-reframe, effetti vocali,
-riduzione del rumore, libreria di effetti sonori, comandi per silenziare o bloccare una traccia, versione iPad.
+HDR e Log, file proxy, slow motion con fotogrammi generati, libreria di effetti sonori, versione iPad.
