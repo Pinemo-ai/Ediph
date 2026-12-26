@@ -140,9 +140,9 @@ extension Project {
         clip.content = .media(m)
         tracks[p.track].clips[p.clip] = clip
         // L'audio separato apparteneva al vecchio video.
-        if let link = clip.linkID {
-            for t in tracks.indices { tracks[t].clips.removeAll { $0.linkID == link && $0.id != id } }
-            tracks[p.track].clips[p.clip].linkID = nil
+        if let link = clip.linkID, tracks.contains(where: { $0.kind == .audio && $0.clips.contains { $0.linkID == link } }) {
+            // Gli altri livelli legati (la carta di una foto, i piani di una scena) restano al loro posto.
+            for t in tracks.indices where tracks[t].kind == .audio { tracks[t].clips.removeAll { $0.linkID == link && $0.id != id } }
             m.audioDetached = false
             tracks[p.track].clips[p.clip].content = .media(m)
         }

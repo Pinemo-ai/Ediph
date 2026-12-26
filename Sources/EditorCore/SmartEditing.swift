@@ -113,11 +113,14 @@ public enum Reframe {
     /// Media pesata con campana gaussiana: toglie il tremolio senza ritardare il movimento.
     public static func smooth(_ samples: [SubjectSample], radius: Double) -> [SubjectSample] {
         guard radius > 0 else { return samples }
+        // I campioni sono in ordine: basta guardare i vicini, anche in video molto lunghi.
+        var first = 0
         return samples.map { s in
             var sum = Vec2.zero, weight = 0.0
-            for o in samples {
+            while (s.time - samples[first].time).seconds >= radius * 3 { first += 1 }
+            for o in samples[first...] {
                 let d = (o.time - s.time).seconds / radius
-                guard abs(d) < 3 else { continue }
+                guard d < 3 else { break }
                 let w = exp(-0.5 * d * d)
                 sum.x += o.center.x * w
                 sum.y += o.center.y * w

@@ -22,6 +22,11 @@ public enum RenderItem: Hashable, Sendable {
 public struct RenderSegment: Hashable, Sendable {
     public var span: TimeSpan
     public var items: [RenderItem]      // dal basso verso l'alto
+
+    public init(span: TimeSpan, items: [RenderItem]) {
+        self.span = span
+        self.items = items
+    }
 }
 
 extension Project {

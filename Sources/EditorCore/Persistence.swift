@@ -97,6 +97,13 @@ public actor ProjectStore {
         public var name: String
         public var duration: MediaTime
         public var modified: Date
+        public var isTall: Bool
+        public var clips: Int
+        public var print: [TrackPrint]
+        /// Primo contenuto visibile, per l'immagine di copertina: percorso relativo al progetto.
+        public var cover: String?
+        public var coverIsVideo: Bool
+        public var coverTime: Double
     }
 
     /// Progetti dal più recente. Quelli illeggibili si saltano: uno rotto non blocca l'elenco.
@@ -107,7 +114,11 @@ public actor ProjectStore {
             guard let id = UUID(uuidString: url.lastPathComponent), let project = try? load(id) else { return nil }
             let file = url.appendingPathComponent("project.json").path
             let date = (try? fm.attributesOfItem(atPath: file))?[.modificationDate] as? Date
-            return .init(id: id, name: project.name, duration: project.duration, modified: date ?? .distantPast)
+            let first = project.tracks.first { $0.kind == .main }?.clips.first?.media
+            let asset = first.flatMap { project.media[$0.assetID] }
+            return .init(id: id, name: project.name, duration: project.duration, modified: date ?? .distantPast,
+                         isTall: project.canvas.height >= project.canvas.width, clips: project.tracks.filter { $0.kind != .audio }.flatMap(\.clips).count,
+                         print: project.trackPrint, cover: asset?.relativePath, coverIsVideo: asset?.kind == .video, coverTime: first?.sourceRange.start.seconds ?? 0)
         }.sorted { $0.modified > $1.modified }
     }
 

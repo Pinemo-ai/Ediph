@@ -48,6 +48,8 @@ public struct TextStyle: Hashable, Codable, Sendable {
     public var marker: RGBA?
     /// Spazio tra le lettere, in frazione del corpo.
     public var spacing: Double?
+    /// Nome PostScript di un carattere; nil = quello di sistema scelto con `design` e `weight`.
+    public var font: String?
 
     public init() {}
 

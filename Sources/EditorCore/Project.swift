@@ -15,6 +15,12 @@ public struct Project: Identifiable, Hashable, Codable, Sendable {
     public var tracks: [Track]
     /// Dove si era fermato il lavoro, per riprenderlo dallo stesso punto.
     public var playhead: MediaTime?
+    /// Firma nel video esportato: nil finché chi monta non sceglie.
+    public var watermark: Bool?
+    /// Modello da cui è nato e funzioni Pro che il modello porta con sé.
+    public var modelID: String?
+    public var included: [String]?
+    public var isProModel: Bool?
 
     public init(id: UUID = UUID(), name: String, canvas: Canvas = .vertical1080,
                 media: [UUID: MediaAsset] = [:], tracks: [Track] = [Track(kind: .main)]) {
@@ -64,6 +70,8 @@ public struct MediaAsset: Identifiable, Hashable, Codable, Sendable {
     public var originalID: UUID?
     public var voiceEffect: VoiceEffect?       // progetti precedenti: ora vale `sound`
     public var sound: SoundRecipe?
+    /// Solo per le voci sintetiche: testo letto e impostazioni.
+    public var speech: Speech?
     /// Copia a bassa risoluzione, usata solo dall'anteprima. L'export legge sempre l'originale.
     public var proxyPath: String?
 
@@ -126,6 +134,8 @@ public struct Clip: Identifiable, Hashable, Codable, Sendable {
     public var linkID: UUID?
     // I campi aggiunti dopo la prima versione sono opzionali: i vecchi progetti si riaprono.
     public var fadeIn: MediaTime?
+    /// Clip nata da una scena animata (vedi `AnimatedScene`).
+    public var isScene: Bool?
     public var fadeOut: MediaTime?
     /// Come il livello si mescola con ciò che sta sotto; nil = normale.
     public var blend: BlendMode?
