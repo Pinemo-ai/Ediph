@@ -14,13 +14,15 @@ let package = Package(
         .target(
             name: "RenderEngine",
             dependencies: ["EditorCore"],
-            resources: [.process("Shaders")],
+            resources: [.process("Shaders"), .process("Fonts")],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         // SwiftUI + UIKit.
         .target(
             name: "EditorFeature",
             dependencies: ["EditorCore", "RenderEngine"],
+            // Anteprime dei modelli, disegnate dal codice dei modelli stessi.
+            resources: [.copy("Previews")],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         .testTarget(name: "EditorCoreTests", dependencies: ["EditorCore"]),

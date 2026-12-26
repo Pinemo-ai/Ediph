@@ -21,6 +21,7 @@ struct VideoEditorApp: App {
             }
             .task {
                 guard !isReady else { return }
+                ProStore.shared.start()
                 // `.playback`: l'audio si sente anche con il tasto silenzioso inserito.
                 try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
                 if ProcessInfo.processInfo.arguments.contains("-demo") {
@@ -33,6 +34,8 @@ struct VideoEditorApp: App {
         .onChange(of: phase) {
             // iOS può terminare l'app in background senza preavviso.
             if phase == .background { Task { await store.flushAll() } }
+            // Un rinnovo, una scadenza o un rimborso possono arrivare mentre l'app non era in primo piano.
+            if phase == .active { Task { await ProStore.shared.refresh() } }
         }
     }
 }

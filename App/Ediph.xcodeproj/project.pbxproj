@@ -299,6 +299,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Ediph;
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Registra la voce fuori campo per i tuoi montaggi.";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Salva in Foto i video che esporti.";
@@ -479,6 +480,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Ediph;
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Registra la voce fuori campo per i tuoi montaggi.";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Salva in Foto i video che esporti.";

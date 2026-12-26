@@ -24,6 +24,24 @@ targets:
         buildPhase: resources
     dependencies:
       - package: VideoEditorKit
+    # I modelli condivisi (.ediph) si aprono toccandoli in Messaggi, Mail o File.
+    info:
+      path: Info.plist
+      properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSSupportsOpeningDocumentsInPlace: false
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: ai.pinemo.ediph.model
+            UTTypeDescription: Modello Ediph
+            UTTypeConformsTo: [public.data, public.content]
+            UTTypeTagSpecification:
+              public.filename-extension: [ediph]
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Modello Ediph
+            CFBundleTypeRole: Editor
+            LSHandlerRank: Owner
+            LSItemContentTypes: [ai.pinemo.ediph.model]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: ai.pinemo.ediph
@@ -62,6 +80,8 @@ schemes:
         Ediph: all
         EdiphTests: [test]
         EdiphUITests: [test]
+    run:
+      storeKitConfiguration: Ediph.storekit
     test:
       targets:
         - name: EdiphTests

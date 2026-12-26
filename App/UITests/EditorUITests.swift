@@ -51,8 +51,8 @@ final class EditorUITests: XCTestCase {
         sleep(5)
         shot("schermata-1-apertura")
 
-        // Con testo e video la timeline è alta 24 + 116 + 8 punti e sta sopra la barra degli strumenti, alta 64.
-        let bottom = split.frame.midY - 32, width = app.frame.width
+        // La timeline comincia subito sotto la riga di riproduzione, alta 48. Con testo e video è alta 24 + 116 + 8 punti.
+        let bottom = play.frame.midY + 24 + 148, width = app.frame.width
         func point(_ x: CGFloat, _ yInTimeline: CGFloat) -> XCUICoordinate {
             app.coordinate(withNormalizedOffset: .zero)
                 .withOffset(CGVector(dx: x, dy: bottom - 148 + yInTimeline))
@@ -107,5 +107,106 @@ final class EditorUITests: XCTestCase {
         let alert = app.alerts.firstMatch
         note("taglio \(done ? "riuscito" : "NON riuscito")" + (alert.exists ? ", avviso: \(alert.staticTexts.allElementsBoundByIndex.map(\.label))" : ""))
         XCTAssertTrue(done, "il taglio non risulta nella cronologia")
+    }
+
+    /// Album di tutte le schermate, per vedere menù e pannelli senza un iPhone.
+    /// Non controlla nulla: se un pannello non si apre passa al successivo e lo annota.
+    func testAlbum() throws {
+        continueAfterFailure = true
+        app.launchArguments = ["-demo"]
+        app.launch()
+        let split = app.buttons["Dividi"]
+        XCTAssertTrue(split.waitForExistence(timeout: 60))
+        sleep(4)
+
+        var number = 0
+        func photo(_ name: String) {
+            number += 1
+            shot(String(format: "album-%02d-", number) + name)
+        }
+        func panel(_ title: String, chips: [String] = [], scrolls: Int = 1) {
+            let button = app.buttons[title]
+            guard button.waitForExistence(timeout: 5) else { note("\(title): pulsante assente"); return }
+            button.tap()
+            let done = app.buttons["Fatto"]
+            guard done.waitForExistence(timeout: 8) else { note("\(title): il pannello non si apre"); return }
+            sleep(1)
+            photo(title)
+            for chip in chips where app.buttons[chip].exists {
+                app.buttons[chip].tap()
+                sleep(1)
+                photo("\(title)-\(chip)")
+            }
+            let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.93)), to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+            for _ in 0..<scrolls {
+                from.press(forDuration: 0.05, thenDragTo: to)
+                sleep(1)
+                photo("\(title)-sotto")
+            }
+            done.tap()
+            _ = wait(5) { !done.exists }
+        }
+
+        photo("Editor")
+        for title in ["Sottotitoli", "Intonazione", "Clip brevi", "Trascrizione", "Formato", "Tracce"] { panel(title) }
+        panel("Sticker", chips: ["Enfasi", "I miei"], scrolls: 0)
+        for (name, tabs) in [("Montaggio", ["Passaggi", "Velocità"]), ("Immagine", ["Effetti", "Regola"]), ("Testo e grafica", ["Atmosfera"]), ("Audio", ["Suoni"])] {
+            let grip = app.buttons["Cassetto \(name)"]
+            guard grip.exists else { note("cassetto \(name): presa assente"); continue }
+            grip.tap()
+            sleep(3)
+            photo("Cassetto-\(name)")
+            for tab in tabs where app.buttons[tab].exists {
+                app.buttons[tab].firstMatch.tap()
+                sleep(3)
+                photo("Cassetto-\(name)-\(tab)")
+            }
+            app.buttons["Chiudi il cassetto"].tap()
+            sleep(1)
+        }
+
+        // La clip principale è la seconda riga della timeline, sotto il testo.
+        let y = app.buttons["Riproduci o metti in pausa"].frame.midY + 24 + 24 + 46 + 32
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.width * 0.5 + 40, dy: y)).tap()
+        if app.buttons["Colore"].waitForExistence(timeout: 8) {
+            photo("Clip selezionata")
+            panel("Velocità")
+            panel("Audio", scrolls: 2)
+            panel("Colore", chips: ["Base", "Ruote", "Curve", "HSL", "LUT"], scrolls: 0)
+            panel("Effetti")
+            for title in ["Maschera", "Stabilizza", "Migliora"] { panel(title) }
+        } else { note("clip non selezionata") }
+
+        if app.buttons["Versioni"].exists {
+            app.buttons["Versioni"].tap()
+            sleep(2)
+            photo("Versioni")
+            app.buttons["Chiudi"].tap()
+            sleep(1)
+        }
+        if app.buttons["Esporta"].exists {
+            app.buttons["Esporta"].tap()
+            sleep(2)
+            photo("Esporta")
+            app.swipeUp()
+            sleep(1)
+            photo("Esporta-sotto")
+            app.buttons["Chiudi"].tap()
+            sleep(1)
+        }
+        app.buttons["Progetti"].tap()
+        sleep(2)
+        photo("Progetti")
+        for section in ["Progetti", "Modelli", "Strumenti", "Home"] where app.buttons[section].exists {
+            app.buttons[section].firstMatch.tap()
+            sleep(2)
+            photo("Sezione-\(section)")
+        }
+        if app.buttons["Profilo"].exists {
+            app.buttons["Profilo"].tap()
+            sleep(2)
+            photo("Profilo")
+            if app.buttons["Impostazioni"].exists { app.buttons["Impostazioni"].tap(); sleep(2); photo("Impostazioni") }
+        }
     }
 }

@@ -1,0 +1,74 @@
+{
+  "identifier": "ED1FB000",
+  "nonRenewingSubscriptions": [],
+  "products": [],
+  "settings": {
+    "_locale": "it",
+    "_storefront": "ITA"
+  },
+  "subscriptionGroups": [
+    {
+      "id": "21500000",
+      "localizations": [],
+      "name": "Ediph Pro",
+      "subscriptions": [
+        {
+          "adHocOffers": [],
+          "codeOffers": [],
+          "displayPrice": "39.99",
+          "familyShareable": false,
+          "groupNumber": 1,
+          "internalID": "6500000001",
+          "introductoryOffer": {
+            "internalID": "6510000001",
+            "numberOfPeriods": 1,
+            "paymentMode": "free",
+            "subscriptionPeriod": "P1W"
+          },
+          "localizations": [
+            {
+              "description": "Tutti gli strumenti, per un anno",
+              "displayName": "Ediph Pro annuale",
+              "locale": "it"
+            }
+          ],
+          "productID": "ai.pinemo.ediph.pro.annuale",
+          "recurringSubscriptionPeriod": "P1Y",
+          "referenceName": "Pro annuale",
+          "subscriptionGroupID": "21500000",
+          "type": "RecurringSubscription"
+        },
+        {
+          "adHocOffers": [],
+          "codeOffers": [],
+          "displayPrice": "5.99",
+          "familyShareable": false,
+          "groupNumber": 1,
+          "internalID": "6500000002",
+          "introductoryOffer": {
+            "internalID": "6510000002",
+            "numberOfPeriods": 1,
+            "paymentMode": "free",
+            "subscriptionPeriod": "P1W"
+          },
+          "localizations": [
+            {
+              "description": "Tutti gli strumenti, mese per mese",
+              "displayName": "Ediph Pro mensile",
+              "locale": "it"
+            }
+          ],
+          "productID": "ai.pinemo.ediph.pro.mensile",
+          "recurringSubscriptionPeriod": "P1M",
+          "referenceName": "Pro mensile",
+          "subscriptionGroupID": "21500000",
+          "type": "RecurringSubscription"
+        }
+      ]
+    }
+  ],
+  "version": {
+    "major": 3,
+    "minor": 0
+  }
+}
