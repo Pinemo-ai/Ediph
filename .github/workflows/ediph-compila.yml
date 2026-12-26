@@ -1,0 +1,75 @@
+name: Ediph compila
+
+# Solo su richiesta: scheda Actions > Solo compilazione > Run workflow.
+# Compila per iPhone senza firma e senza simulatore: è anche l'unico controllo del
+# rallentatore fluido, che nel simulatore non esiste.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compila:
+    name: iPhone
+    runs-on: macos-26
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: App
+    steps:
+      - uses: actions/checkout@v5
+      - name: Apre il pacchetto
+        run: |
+          # Basta caricare VideoEditorKit.zip nella pagina principale: qui sostituisce i sorgenti.
+          # In Python e non con unzip: i Mac di GitHub ne hanno versioni diverse, che si comportano in modo diverso.
+          python3 - <<'FINE'
+          import glob, os, shutil, sys, zipfile
+          print("Commit", os.environ.get("GITHUB_SHA"), "file:", sorted(os.listdir(".")))
+          best = None
+          for name in glob.glob("*.zip"):
+              try:
+                  with zipfile.ZipFile(name) as z:
+                      names = z.namelist()
+                      if "VideoEditorKit/Package.swift" not in names: continue
+                      stamp = z.read("VideoEditorKit/VERSIONE").decode().strip() if "VideoEditorKit/VERSIONE" in names else "0"
+              except zipfile.BadZipFile:
+                  print("Zip rovinato, lo salto:", name); continue
+              if best is None or stamp > best[0]: best = (stamp, name)
+          if best is None:
+              print("::error::In questo commit non c'e' un VideoEditorKit.zip utilizzabile"); sys.exit(1)
+          print("Uso", best[1], "versione", best[0])
+          shutil.rmtree("pacchetto", ignore_errors=True)
+          with zipfile.ZipFile(best[1]) as z: z.extractall("pacchetto")
+          for part in ["Sources", "Tests", "App", "Package.swift"]:
+              if os.path.isdir(part): shutil.rmtree(part)
+              elif os.path.exists(part): os.remove(part)
+              shutil.move("pacchetto/VideoEditorKit/" + part, part)
+          shutil.rmtree("pacchetto")
+          print("Caratteri:", len(os.listdir("Sources/RenderEngine/Fonts")))
+          FINE
+      - name: Compilatore degli shader Metal
+        run: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
+
+      - name: Compilazione
+        run: |
+          set -o pipefail
+          xcodebuild -version
+          xcodebuild build -project Ediph.xcodeproj -scheme Ediph \
+            -destination 'generic/platform=iOS' -derivedDataPath /tmp/dd CODE_SIGNING_ALLOWED=NO 2>&1 | tee /tmp/compilazione.log
+
+      # Le annotazioni si leggono in fondo alla pagina della prova, senza aprire il registro.
+      - name: Errori in evidenza
+        if: failure()
+        run: |
+          grep -hE '\.(swift|metal):[0-9]+:[0-9]+: error:' /tmp/compilazione.log 2>/dev/null | sort -u | head -10 \
+            | sed -E "s#^${GITHUB_WORKSPACE}/##; s#^([^:]+):([0-9]+):([0-9]+): error: (.*)#::error file=\1,line=\2,col=\3::\1:\2 \4#" || true
+
+      - name: Riepilogo
+        if: always()
+        run: |
+          {
+            echo '```'
+            grep -E 'error:|BUILD (SUCCEEDED|FAILED)' /tmp/compilazione.log | sort -u | head -80
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY" || true
