@@ -70,6 +70,25 @@ definitions:
         assert best, 'nessun iPad con iOS 26 o successivo'
         print(f"SIM={best[1]}")
         FINE
+    - &grande
+      name: Scelta dell'iPhone grande
+      script: |
+        set -e
+        xcodebuild -version
+        xcrun simctl list devices available -j > /tmp/sim.json
+        python3 - <<'FINE' >> "$CM_ENV"
+        import json, re
+        best = None
+        for runtime, devices in json.load(open('/tmp/sim.json'))['devices'].items():
+            m = re.search(r'iOS-(\d+)-(\d+)', runtime)
+            if not m or int(m[1]) < 26: continue
+            for d in devices:
+                if not d['name'].startswith('iPhone'): continue
+                key = ((int(m[1]), int(m[2])), 'Pro Max' in d['name'], d['name'])
+                if best is None or key > best[0]: best = (key, d['udid'])
+        assert best, 'nessun iPhone con iOS 26 o successivo'
+        print(f"SIM={best[1]}")
+        FINE
     - &costruisce
       name: Compilazione per il simulatore
       script: |
@@ -119,7 +138,7 @@ workflows:
           cd App
           xcrun simctl bootstatus "$SIM" -b
           xcodebuild test-without-building -project Ediph.xcodeproj -scheme Ediph \
-            -only-testing:EdiphUITests/EditorUITests/testAlbum \
+            -only-testing:EdiphUITests/EditorUITests/testAlbum -only-testing:EdiphUITests/EditorUITests/testWelcome \
             -destination "id=$SIM" -derivedDataPath /tmp/dd 2>&1 | tee Risultati/prove.log \
             | grep -E "error:|Test Case .*(passed|failed)|TEST"
     artifacts:
@@ -142,7 +161,7 @@ workflows:
           cd App
           xcrun simctl bootstatus "$SIM" -b
           xcodebuild test-without-building -project Ediph.xcodeproj -scheme Ediph \
-            -skip-testing:EdiphUITests/EditorUITests/testAlbum \
+            -skip-testing:EdiphUITests/EditorUITests/testAlbum -skip-testing:EdiphUITests/EditorUITests/testStore -skip-testing:EdiphUITests/EditorUITests/testWelcome \
             -destination "id=$SIM" -derivedDataPath /tmp/dd 2>&1 | tee Risultati/prove.log \
             | grep -E "error:|ESITO|Test Case .*(passed|failed)|TEST"
     artifacts:
@@ -165,7 +184,30 @@ workflows:
           cd App
           xcrun simctl bootstatus "$SIM" -b
           xcodebuild test-without-building -project Ediph.xcodeproj -scheme Ediph \
-            -only-testing:EdiphUITests/EditorUITests/testLarge \
+            -only-testing:EdiphUITests/EditorUITests/testLarge -only-testing:EdiphUITests/EditorUITests/testWelcome \
+            -destination "id=$SIM" -derivedDataPath /tmp/dd 2>&1 | tee Risultati/prove.log \
+            | grep -E "error:|Test Case .*(passed|failed)|TEST"
+    artifacts:
+      - App/Risultati/**
+
+  vetrina:
+    name: 5 Foto per App Store
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      xcode: latest
+    scripts:
+      - *apre
+      - *metal
+      - *grande
+      - *costruisce
+      - name: Fotografie
+        script: |
+          set -o pipefail
+          cd App
+          xcrun simctl bootstatus "$SIM" -b
+          xcodebuild test-without-building -project Ediph.xcodeproj -scheme Ediph \
+            -only-testing:EdiphUITests/EditorUITests/testStore \
             -destination "id=$SIM" -derivedDataPath /tmp/dd 2>&1 | tee Risultati/prove.log \
             | grep -E "error:|Test Case .*(passed|failed)|TEST"
     artifacts:
