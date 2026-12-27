@@ -1,41 +1,130 @@
-# Alternativa a GitHub Actions: https://codemagic.io
-# Le build partono solo a mano (Start new build).
+# Prove su Codemagic (https://codemagic.io), in alternativa a GitHub Actions.
+# Partono solo a mano: Start new build > ramo main > file codemagic.yaml > una delle voci qui sotto.
+# Questo file deve stare nella pagina principale del repository, accanto a VideoEditorKit.zip.
+definitions:
+  scripts:
+    - &apre
+      name: Apre il pacchetto
+      script: |
+        python3 - <<'FINE'
+        import glob, os, shutil, sys, zipfile
+        best = None
+        for name in glob.glob("*.zip"):
+            try:
+                with zipfile.ZipFile(name) as z:
+                    names = z.namelist()
+                    if "VideoEditorKit/Package.swift" not in names: continue
+                    stamp = z.read("VideoEditorKit/VERSIONE").decode().strip() if "VideoEditorKit/VERSIONE" in names else "0"
+            except zipfile.BadZipFile:
+                print("Zip rovinato, lo salto:", name); continue
+            if best is None or stamp > best[0]: best = (stamp, name)
+        if best is None: sys.exit("Nel repository non c'e' un VideoEditorKit.zip utilizzabile")
+        print("Uso", best[1], "versione", best[0])
+        shutil.rmtree("pacchetto", ignore_errors=True)
+        with zipfile.ZipFile(best[1]) as z: z.extractall("pacchetto")
+        for part in ["Sources", "Tests", "App", "Package.swift"]:
+            if os.path.isdir(part): shutil.rmtree(part)
+            elif os.path.exists(part): os.remove(part)
+            shutil.move("pacchetto/VideoEditorKit/" + part, part)
+        shutil.rmtree("pacchetto")
+        FINE
+        mkdir -p App/Risultati
+    - &metal
+      name: Compilatore degli shader Metal
+      script: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
+    - &simulatore
+      name: Scelta del simulatore
+      script: |
+        set -e
+        xcodebuild -version
+        xcrun simctl list devices available -j > /tmp/sim.json
+        python3 - <<'FINE' >> "$CM_ENV"
+        import json, re
+        best = None
+        for runtime, devices in json.load(open('/tmp/sim.json'))['devices'].items():
+            m = re.search(r'iOS-(\d+)-(\d+)', runtime)
+            if not m or int(m[1]) < 26: continue
+            for d in devices:
+                if not d['name'].startswith('iPhone'): continue
+                key = ((int(m[1]), int(m[2])), 'Pro' in d['name'] and 'Max' not in d['name'], d['name'])
+                if best is None or key > best[0]: best = (key, d['udid'])
+        assert best, 'nessun iPhone con iOS 26 o successivo'
+        print(f"SIM={best[1]}")
+        FINE
+    - &costruisce
+      name: Compilazione per il simulatore
+      script: |
+        set -o pipefail
+        cd App
+        xcrun simctl boot "$SIM" || true
+        xcodebuild build-for-testing -project Ediph.xcodeproj -scheme Ediph \
+          -destination "id=$SIM" -derivedDataPath /tmp/dd CODE_SIGN_IDENTITY=- > Risultati/compilazione.log 2>&1 \
+          || { grep -E 'error:' Risultati/compilazione.log | sort -u | head -40; exit 1; }
+        echo "Compilazione riuscita"
+
 workflows:
   compila:
-    name: Compila l'app
+    name: 1 Compila Ediph
     instance_type: mac_mini_m2
     max_build_duration: 30
     environment:
       xcode: latest
     scripts:
-      - name: Compilatore degli shader Metal
-        script: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
-      - name: Compilazione
+      - *apre
+      - *metal
+      - name: Compilazione per iPhone
         script: |
-          set -o pipefail
           cd App
+          xcodebuild -version
           xcodebuild build -project Ediph.xcodeproj -scheme Ediph \
-            -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO 2>&1 | tee ../compilazione.log \
-            | grep -E 'error:|BUILD' || { grep -E 'error:' ../compilazione.log | sort -u; exit 1; }
+            -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO > Risultati/compilazione.log 2>&1 \
+            || { grep -E 'error:' Risultati/compilazione.log | sort -u | head -40; exit 1; }
+          echo "Compilazione riuscita"
     artifacts:
-      - compilazione.log
+      - App/Risultati/**
 
-  prova:
-    name: Compila e prova nel simulatore
+  foto:
+    name: 2 Foto delle schermate
     instance_type: mac_mini_m2
     max_build_duration: 60
     environment:
       xcode: latest
     scripts:
-      - name: Compilatore degli shader Metal
-        script: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
+      - *apre
+      - *metal
+      - *simulatore
+      - *costruisce
+      - name: Fotografie
+        script: |
+          set -o pipefail
+          cd App
+          xcrun simctl bootstatus "$SIM" -b
+          xcodebuild test-without-building -project Ediph.xcodeproj -scheme Ediph \
+            -only-testing:EdiphUITests/EditorUITests/testAlbum \
+            -destination "id=$SIM" -derivedDataPath /tmp/dd 2>&1 | tee Risultati/prove.log \
+            | grep -E "error:|Test Case .*(passed|failed)|TEST"
+    artifacts:
+      - App/Risultati/**
+
+  prova:
+    name: 3 Prove automatiche
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      xcode: latest
+    scripts:
+      - *apre
+      - *metal
+      - *simulatore
+      - *costruisce
       - name: Prove
         script: |
           set -o pipefail
           cd App
-          mkdir -p Risultati
-          SIM=$(xcrun simctl list devices available | grep -E '^ +iPhone' | grep -oE '[0-9A-F-]{36}' | tail -1)
-          xcodebuild test -project Ediph.xcodeproj -scheme Ediph -destination "id=$SIM" CODE_SIGN_IDENTITY=- \
-            2>&1 | tee Risultati/prove.log | grep -E "error:|ESITO|Test Case .*(passed|failed)|BUILD|TEST"
+          xcrun simctl bootstatus "$SIM" -b
+          xcodebuild test-without-building -project Ediph.xcodeproj -scheme Ediph \
+            -skip-testing:EdiphUITests/EditorUITests/testAlbum \
+            -destination "id=$SIM" -derivedDataPath /tmp/dd 2>&1 | tee Risultati/prove.log \
+            | grep -E "error:|ESITO|Test Case .*(passed|failed)|TEST"
     artifacts:
-      - App/Risultati/*
+      - App/Risultati/**
