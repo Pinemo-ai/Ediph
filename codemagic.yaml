@@ -206,7 +206,7 @@ workflows:
           set -o pipefail
           cd App
           xcrun simctl bootstatus "$SIM" -b
-          xcrun simctl status_bar "$SIM" override --time "9:41" --batteryState charged --batteryLevel 100 --wifiBars 3 --cellularMode active --cellularBars 4 || true
+          xcrun simctl status_bar "$SIM" override --time "9:41" --batteryState discharging --batteryLevel 100 --wifiBars 3 --cellularMode active --cellularBars 4 || true
           xcodebuild test-without-building -project Ediph.xcodeproj -scheme Ediph \
             -only-testing:EdiphUITests/EditorUITests/testStore \
             -destination "id=$SIM" -derivedDataPath /tmp/dd 2>&1 | tee Risultati/prove.log \
