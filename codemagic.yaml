@@ -6,6 +6,15 @@ definitions:
     - &apre
       name: Apre il pacchetto
       script: |
+        # Prende lo zip piu' recente del ramo, anche se la prova e' stata rilanciata su un commit vecchio.
+        ramo="${CM_BRANCH:-main}"
+        if GIT_TERMINAL_PROMPT=0 git fetch --depth 1 origin "$ramo" && git checkout FETCH_HEAD -- '*.zip'; then
+          echo "Zip allineato all'ultimo caricamento sul ramo $ramo"
+        else
+          echo "ATTENZIONE: non riesco a chiedere a GitHub l'ultimo zip, uso quello di questa prova"
+        fi
+        git log -1 --format='Commit della prova: %h del %cd' || true
+        git log -1 --format='Ultimo commit del ramo: %h del %cd' FETCH_HEAD || true
         python3 - <<'FINE'
         import glob, os, shutil, sys, zipfile
         best = None
@@ -20,6 +29,7 @@ definitions:
             if best is None or stamp > best[0]: best = (stamp, name)
         if best is None: sys.exit("Nel repository non c'e' un VideoEditorKit.zip utilizzabile")
         print("Uso", best[1], "versione", best[0])
+        open("versione-usata.txt", "w").write(best[0] + "\n")
         shutil.rmtree("pacchetto", ignore_errors=True)
         with zipfile.ZipFile(best[1]) as z: z.extractall("pacchetto")
         for part in ["Sources", "Tests", "App", "Package.swift"]:
@@ -29,6 +39,7 @@ definitions:
         shutil.rmtree("pacchetto")
         FINE
         mkdir -p App/Risultati
+        mv versione-usata.txt "App/Risultati/versione-$(cat versione-usata.txt).txt"
     - &metal
       name: Compilatore degli shader Metal
       script: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
