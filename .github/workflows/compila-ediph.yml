@@ -1,7 +1,7 @@
 name: 1 Compila Ediph
 
 # Solo su richiesta: scheda Actions > 1 Compila Ediph > Run workflow.
-# Compila per iPhone senza firma e senza simulatore: è anche l'unico controllo del
+# Compila la versione veloce («Prova») per iPhone senza firma e senza simulatore: è anche l'unico controllo del
 # rallentatore fluido, che nel simulatore non esiste.
 on:
   workflow_dispatch:
@@ -58,7 +58,9 @@ jobs:
           set -o pipefail
           xcodebuild -version
           xcodebuild build -project Ediph.xcodeproj -scheme Ediph \
-            -destination 'generic/platform=iOS' -derivedDataPath /tmp/dd CODE_SIGNING_ALLOWED=NO 2>&1 | tee /tmp/compilazione.log
+            -configuration Prova -destination 'generic/platform=iOS' -derivedDataPath /tmp/dd CODE_SIGNING_ALLOWED=NO 2>&1 | tee /tmp/compilazione.log
+          # Quella per l'App Store non deve mai uscire con Pro sbloccato.
+          xcodebuild -showBuildSettings -project Ediph.xcodeproj -target Ediph -configuration Release 2>/dev/null | grep 'LYNKEO_PROVA = NO'
 
       # Le annotazioni si leggono in fondo alla pagina della prova, senza aprire il registro.
       - name: Errori in evidenza
